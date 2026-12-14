@@ -2,6 +2,14 @@ import type { Block } from './core.ts';
 import { moveBlocks } from './query.ts';
 export type NavigationKey =
   'ArrowUp' | 'ArrowDown' | 'Home' | 'End' | 'PageUp' | 'PageDown';
+
+type VerticalBounds = { top: number; bottom: number };
+
+export function visibleMessageOffset(viewport: VerticalBounds, message: VerticalBounds) {
+  if (message.bottom <= viewport.top || message.top >= viewport.bottom) return undefined;
+  return message.top - viewport.top;
+}
+
 export function navigateMessages(
   order: string[],
   cursor: string | null,
@@ -9,9 +17,11 @@ export function navigateMessages(
   key: NavigationKey,
   extend: boolean,
   step: number = 1,
+  resumeId: string | null = null,
 ) {
   if (!order.length) return null;
-  const previous = order.indexOf(cursor ?? '');
+  const arrow = key === 'ArrowUp' || key === 'ArrowDown';
+  const previous = order.indexOf(cursor ?? (arrow ? resumeId : null) ?? '');
   const delta =
     key === 'ArrowUp'
       ? -step

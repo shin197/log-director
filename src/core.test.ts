@@ -658,7 +658,29 @@ test('연속 병합은 화자와 채널 경계를 지키고 첫 표정과 시각
   assert.equal(mergedDice[1].text, '판정 후 대사\n이어진 대사');
 });
 
-import { navigateMessages, swapMessage } from './keyboardNavigation.ts';
+import { navigateMessages, swapMessage, visibleMessageOffset } from './keyboardNavigation.ts';
+
+test('선택 해제 후 현재 목록에서 마지막 커서의 앞뒤로 이동한다', () => {
+  const order = ['a', 'd', 'g', 'k'];
+  const move = (key: 'ArrowUp' | 'ArrowDown', last: string, cursor: string | null = null) =>
+    navigateMessages(order, cursor, new Set(), key, false, 1, last);
+  assert.deepEqual(move('ArrowUp', 'g')?.selected, new Set(['d']));
+  assert.deepEqual(move('ArrowDown', 'g')?.selected, new Set(['k']));
+  assert.equal(move('ArrowDown', 'g', 'a')?.id, 'd');
+  assert.equal(move('ArrowUp', 'missing')?.id, 'a');
+  assert.equal(move('ArrowDown', 'k')?.id, 'k');
+});
+
+test('순서 이동 기준은 화면 안에서 메시지가 차지하던 상대 위치다', () => {
+  const viewport = { top: 100, bottom: 600 };
+  const offset = (top: number) => visibleMessageOffset(viewport, { top, bottom: top + 90 });
+  assert.equal(offset(300), 200);
+  assert.equal(offset(100), 0);
+  assert.equal(offset(75), -25);
+  assert.equal(offset(599), 499);
+  assert.equal(offset(600), undefined);
+  assert.equal(offset(10), undefined);
+});
 test('Ctrl 방향키는 커서를 되돌려도 선택을 보존하고 일반 방향키는 단일 선택', () => {
   const order = ['a', 'b', 'c', 'd'];
   let next = navigateMessages(order, 'a', new Set(['a']), 'ArrowDown', true)!;

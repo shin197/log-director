@@ -1,6 +1,7 @@
 import {
   navigateMessages,
   moveSelectedMessages,
+  visibleMessageOffset,
   type NavigationKey,
 } from './keyboardNavigation';
 import { Composer, type EyedropPayload } from './Composer';
@@ -59,7 +60,7 @@ import {
   pickRepresentativeId,
   type BulkEditState,
 } from './bulkEdit';
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   PROJECT_FORMAT,
@@ -100,13 +101,23 @@ function App() {
   const [initialImportItems, setInitialImportItems] = useState<ImportedLogItem[]>([]);
   const multiImportInputRef = useRef<HTMLInputElement>(null);
   const cursorId = useRef<string | null>(null);
+  // Keep the resume position separate from the target of edit and bookmark commands.
+  const resumeId = useRef<string | null>(null);
   const selectionAnchor = useRef<SelectionAnchor>(null);
 
   const setSelected = (value: Set<string>) => {
+    resumeId.current = null;
     selectionAnchor.current = null;
     cursorId.current = [...value].at(-1) ?? null;
     setSelectedRaw(value);
   };
+
+  function deselectMessages() {
+    resumeId.current = cursorId.current ?? resumeId.current;
+    cursorId.current = null;
+    selectionAnchor.current = null;
+    setSelectedRaw(new Set());
+  }
 
   const [operation, setOperation] = useState<Operation | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -304,6 +315,7 @@ function App() {
     direction: number;
     center?: boolean;
     top?: boolean;
+    viewportOffset?: number;
   } | null>(null);
 
   function disableSearch() {
@@ -701,7 +713,7 @@ function App() {
           setReplaceOpen(false);
           return;
         }
-        setSelected(new Set());
+        deselectMessages();
         setEditingId(null);
         return;
       }
@@ -807,12 +819,18 @@ function App() {
         const direction = e.key === 'ArrowDown' ? 1 : -1;
         const blocks = moveSelectedMessages(p.blocks, selected, direction);
         if (blocks === p.blocks) return;
+        // Measure before reordering. The virtual list still has the old positions here.
+        const scroller = scrollerRef.current;
+        const node = scroller?.querySelector<HTMLElement>(
+          `[data-message-id="${CSS.escape(id)}"]`,
+        );
+        const viewportOffset = scroller && node
+          ? visibleMessageOffset(scroller.getBoundingClientRect(), node.getBoundingClientRect())
+          : undefined;
+        pendingFocus.current = {
+          id, direction, viewportOffset, center: viewportOffset === undefined,
+        };
         commit({ ...p, blocks });
-        pendingFocus.current = { id, direction };
-        const index = blocks.filter(predicate).findIndex((b) => b.id === id);
-        if (index >= 0) {
-          scrollToIndex(index, direction > 0 ? 'end' : 'start');
-        }
         return;
       }
       if (
@@ -883,6 +901,7 @@ function App() {
         e.key as NavigationKey,
         e.ctrlKey && arrow,
         step,
+        resumeId.current,
       );
       if (!next) return;
       e.preventDefault();
@@ -923,13 +942,13 @@ function App() {
     helpOpen,
   ]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const request = pendingFocus.current;
     if (!request) return;
     const scroller = scrollerRef.current ?? document.querySelector<HTMLElement>('.log-scroll');
     if (!scroller) return;
 
-    const node = scroller.querySelector<HTMLElement>(`[data-message-id="${request.id}"]`);
+    const node = scroller.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(request.id)}"]`);
     if (!node) {
       const idx = visible.findIndex((b) => b.id === request.id);
       if (idx >= 0) {
@@ -944,6 +963,10 @@ function App() {
     node.focus({ preventScroll: true });
     const rect = node.getBoundingClientRect(),
       bounds = scroller.getBoundingClientRect();
+    if (request.viewportOffset !== undefined) {
+      scroller.scrollTop += rect.top - bounds.top - request.viewportOffset;
+      return;
+    }
     if (request.center) {
       scroller.scrollTop +=
         rect.top - bounds.top - (scroller.clientHeight - rect.height) / 2;
@@ -1311,7 +1334,7 @@ function App() {
                 <button
                   type="button"
                   className="compact-btn"
-                  onClick={() => setSelected(new Set())}
+                  onClick={deselectMessages}
                 >
                   해제
                 </button>
