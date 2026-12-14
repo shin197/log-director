@@ -2893,3 +2893,75 @@ test('분할은 첫 메시지에만 원본 위치와 판정을 유지하고 시�
   for (const key of ['speaker','sourceIndex','sourceFileIndex']) assert.ok(!(key in second));
   assert.equal(b.text,'가\n나');
 });
+
+test('HTML 내보내기 장면 목차(includeSceneToc) 및 마커별 이전/다음 장면 이동 버튼', () => {
+  const proj = parse(
+    JSON.stringify({
+      title: '장면 목차 테스트',
+      messages: [
+        { type: 'normal', speaker: 'A', channelName: '메인', text: '1장 시작' },
+        { type: 'normal', speaker: 'B', channelName: '잡담', text: '1장 잡담' },
+        { type: 'normal', speaker: 'A', channelName: '잡담', text: '2장 시작(잡담)' },
+        { type: 'normal', speaker: 'B', channelName: '메인', text: '2장 본론' },
+        { type: 'normal', speaker: 'A', channelName: '잡담', text: '3장 잡담만' },
+      ],
+    }),
+    'toc.json',
+  );
+  const s1 = addSceneForMessage([], proj.blocks, proj.blocks[0].id, '1장 도입');
+  const s2 = addSceneForMessage(s1.scenes, proj.blocks, proj.blocks[2].id, '2장 전개');
+  const s3 = addSceneForMessage(s2.scenes, proj.blocks, proj.blocks[4].id, '3장 여담');
+  const withScenes = { ...proj, scenes: s3.scenes };
+
+  // 1) 옵션 꺼짐 (기본값): 목차/마커 없음
+  const plainHtml = exportLog(withScenes, 'html');
+  assert.ok(!plainHtml.includes('scene-toc'));
+  assert.ok(!plainHtml.includes('scene-marker'));
+
+  // 2) 옵션 켜짐: 상단 목차 + 각 장면 마커별 이전/목차/다음 버튼 생성
+  const tocHtml = exportLog(withScenes, 'html', { includeSceneToc: true });
+  assert.ok(tocHtml.includes('<nav id="scene-toc" class="scene-toc"'));
+  assert.ok(tocHtml.includes('href="#scene-1"'));
+  assert.ok(tocHtml.includes('href="#scene-2"'));
+  assert.ok(tocHtml.includes('href="#scene-3"'));
+  assert.ok(tocHtml.includes('1장 도입'));
+  assert.ok(tocHtml.includes('2장 전개'));
+  assert.ok(tocHtml.includes('3장 여담'));
+
+  const m1Start = tocHtml.indexOf('<div id="scene-1"');
+  const m2Start = tocHtml.indexOf('<div id="scene-2"');
+  const m3Start = tocHtml.indexOf('<div id="scene-3"');
+  assert.ok(m1Start > 0 && m2Start > m1Start && m3Start > m2Start);
+
+  const marker1 = tocHtml.slice(m1Start, m2Start);
+  assert.ok(marker1.includes('is-disabled')); // 첫 장면 이전 버튼 비활성
+  assert.ok(marker1.includes('href="#scene-toc"'));
+  assert.ok(marker1.includes('href="#scene-2"')); // 다음 장면 이동
+
+  const marker2 = tocHtml.slice(m2Start, m3Start);
+  assert.ok(marker2.includes('href="#scene-1"')); // 이전 장면 이동
+  assert.ok(marker2.includes('href="#scene-toc"'));
+  assert.ok(marker2.includes('href="#scene-3"')); // 다음 장면 이동
+
+  const marker3 = tocHtml.slice(m3Start);
+  assert.ok(marker3.includes('href="#scene-2"')); // 이전 장면 이동
+  assert.ok(marker3.includes('href="#scene-toc"'));
+  assert.ok(marker3.includes('is-disabled')); // 마지막 장면 다음 버튼 비활성
+
+  // 3) 목차가 포함된 HTML도 다시 불러오기(parse) 시 메시지 5개 그대로 복원
+  const reimported = parse(tocHtml, 'toc.html');
+  assert.equal(reimported.blocks.length, 5);
+  assert.equal(reimported.blocks[3].text, '2장 본론');
+
+  // 4) 필터링 내보내기(in:메인): 2장 시작(잡담)은 빠졌어도 2장 본론(메인) 앞에 2장 마커 부착, 3장은 제외
+  const filteredHtml = exportLog(withScenes, 'html', {
+    query: 'in:메인',
+    includeSceneToc: true,
+  });
+  assert.ok(filteredHtml.includes('2개 장면'));
+  assert.ok(filteredHtml.includes('href="#scene-1"'));
+  assert.ok(filteredHtml.includes('href="#scene-2"'));
+  assert.ok(!filteredHtml.includes('href="#scene-3"'));
+  assert.ok(filteredHtml.includes('2장 본론'));
+  assert.ok(!filteredHtml.includes('3장 여담'));
+});

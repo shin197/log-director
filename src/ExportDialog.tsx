@@ -4,6 +4,7 @@ import { exportLog, type ExportFormat } from './export';
 import { collectChannels } from './channels';
 import { resolveImageUrl } from './imagePool';
 import { compileQuery, sanitizeLiveQuery } from './query';
+import { computeSceneRanges } from './scenes';
 import { SearchBar } from './SearchBar';
 
 const formats: {
@@ -59,6 +60,7 @@ export function ExportDialog({
   const [query, setQuery] = useState('');
   const [showSystemChannel, setShowSystemChannel] = useState(true);
   const [encodeBase64, setEncodeBase64] = useState(false);
+  const [includeSceneToc, setIncludeSceneToc] = useState(false);
   const [urlToBase64, setUrlToBase64] = useState<Record<string, string>>({});
   const [encoding, setEncoding] = useState(false);
 
@@ -82,6 +84,13 @@ export function ExportDialog({
       return project.blocks;
     }
   }, [project.blocks, project.characters, project.scenes, project.styles?.cards, query]);
+
+  const exportedSceneCount = useMemo(() => {
+    const ranges = computeSceneRanges(project.scenes ?? [], project.blocks);
+    if (!ranges.length) return 0;
+    const filteredIds = new Set(filteredBlocks.map((b) => b.id));
+    return ranges.filter((r) => [...r.blockIds].some((id) => filteredIds.has(id))).length;
+  }, [project.scenes, project.blocks, filteredBlocks]);
 
   useEffect(() => {
     if (!encodeBase64) {
@@ -138,8 +147,17 @@ export function ExportDialog({
         showSystemChannel,
         encodeBase64,
         urlToBase64,
+        includeSceneToc: format === 'html' && includeSceneToc,
       }),
-    [project, format, query, showSystemChannel, encodeBase64, urlToBase64],
+    [
+      project,
+      format,
+      query,
+      showSystemChannel,
+      encodeBase64,
+      urlToBase64,
+      includeSceneToc,
+    ],
   );
 
   useEffect(() => {
@@ -238,6 +256,24 @@ export function ExportDialog({
               />
               <span>URL 이미지를 모두 Base64로 인코딩</span>
             </label>
+            {format === 'html' && (
+              <label
+                className="check-field"
+                title="북마크된 장면을 상단 목차로 정리하고, 각 장면 마커에 이전/다음 장면 이동 버튼을 추가합니다."
+              >
+                <input
+                  type="checkbox"
+                  checked={includeSceneToc}
+                  onChange={(e) => setIncludeSceneToc(e.target.checked)}
+                />
+                <span>
+                  목차{' '}
+                  <small className="muted-note">
+                    ({exportedSceneCount > 0 ? `장면 ${exportedSceneCount}개` : '장면 없음'})
+                  </small>
+                </span>
+              </label>
+            )}
             {encoding && (
               <small className="muted-note">
                 외부 이미지를 Base64로 인코딩하는 중...

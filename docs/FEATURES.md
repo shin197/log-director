@@ -92,4 +92,4 @@ Alt+D는 선택한 각 메시지를 설정의 분할 기준에 따라 나눕니�
 
 내보내기는 검색·선택과 관계없이 저장된 전체 편집본을 대상으로 합니다. HTML은 렌더된 미리보기, 다른 형식은 텍스트 미리보기입니다. 편집 입력창의 미저장 초안은 먼저 저장하세요.
 
-표시 설정은 모든 출력에 적용됩니다. JSON에서 시간 숨김은 timestamp와 createdAt을, 채널 숨김은 channel과 channelName을 제거합니다. 시스템 JSON에는 speaker 키가 없습니다. TXT는 본문, MD는 인용문, HTML은 시스템 전용 영역으로 출력합니다.
+표시 설정은 모든 출력에 적용됩니다. JSON에서 시간 숨김은 timestamp와 createdAt을, 채널 숨김은 channel과 channelName을 제거합니다. 시스템 JSON에는 speaker 키가 없습니다. TXT는 본문, MD는 인용문, HTML은 시스템 전용 영역으로 출력합니다. HTML 내보내기에서 `목차` 옵션을 켜면 상단 장면 목차와 각 장면 시작 마커의 이전·목차·다음 이동 링크가 순수 HTML/CSS로 추가됩니다.

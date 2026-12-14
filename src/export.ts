@@ -2,6 +2,7 @@ import { defaultDisplay, displayTime } from './presentation.ts';
 import { isSafeImageUrl } from './importFormats.ts';
 import { hashDataUri, resolveImageUrl } from './imagePool.ts';
 import { compileQuery, sanitizeLiveQuery } from './query.ts';
+import { computeSceneRanges } from './scenes.ts';
 import {
   buildMessageStyleObjects,
   createStyleResolver,
@@ -17,6 +18,7 @@ export type ExportOptions = {
   showSystemChannel?: boolean;
   encodeBase64?: boolean;
   urlToBase64?: Record<string, string>;
+  includeSceneToc?: boolean;
 };
 
 const escape = (s: string) =>
@@ -284,8 +286,67 @@ export function exportLog(
     return `<span class="roll-result"${diceAttr ? ` style="${escape(diceAttr)}"` : ''}>${escape(diceResult)}</span>`;
   };
 
+  const includeSceneToc = options?.includeSceneToc ?? false;
+  const sceneRanges = includeSceneToc
+    ? computeSceneRanges(p.scenes ?? [], p.blocks)
+    : [];
+
+  type ExportedSceneEntry = {
+    anchorId: string;
+    index: number;
+    name: string;
+    count: number;
+  };
+  const exportedScenes: ExportedSceneEntry[] = [];
+  const startMarkerByBlockId = new Map<string, ExportedSceneEntry>();
+
+  if (includeSceneToc && sceneRanges.length > 0) {
+    const blockToRangeIndex = new Map<string, number>();
+    sceneRanges.forEach((range, rIdx) => {
+      for (const id of range.blockIds) {
+        blockToRangeIndex.set(id, rIdx);
+      }
+    });
+    const entryByRangeIndex = new Map<number, ExportedSceneEntry>();
+    for (const b of targetBlocks) {
+      const rIdx = blockToRangeIndex.get(b.id);
+      if (rIdx === undefined) continue;
+      let entry = entryByRangeIndex.get(rIdx);
+      if (!entry) {
+        const range = sceneRanges[rIdx];
+        const num = exportedScenes.length + 1;
+        entry = {
+          anchorId: `scene-${num}`,
+          index: num,
+          name: range.scene.name || `장면 ${num}`,
+          count: 0,
+        };
+        entryByRangeIndex.set(rIdx, entry);
+        exportedScenes.push(entry);
+        startMarkerByBlockId.set(b.id, entry);
+      }
+      entry.count++;
+    }
+  }
+
+  const buildSceneMarkerHtml = (entry: ExportedSceneEntry): string => {
+    const prevEntry = entry.index > 1 ? exportedScenes[entry.index - 2] : null;
+    const nextEntry =
+      entry.index < exportedScenes.length ? exportedScenes[entry.index] : null;
+    const prevBtn = prevEntry
+      ? `<a class="scene-nav-btn" href="#${prevEntry.anchorId}" title="이전 장면: ${escape(prevEntry.name)}">‹ 이전 장면</a>`
+      : `<span class="scene-nav-btn is-disabled" aria-disabled="true">‹ 이전 장면</span>`;
+    // const tocBtn = `<a class="scene-nav-btn" href="#scene-toc" title="장면 목차로 이동">목차</a>`;
+    const nextBtn = nextEntry
+      ? `<a class="scene-nav-btn" href="#${nextEntry.anchorId}" title="다음 장면: ${escape(nextEntry.name)}">다음 장면 ›</a>`
+      : `<span class="scene-nav-btn is-disabled" aria-disabled="true">다음 장면 ›</span>`;
+    return `<div id="${entry.anchorId}" class="scene-marker" data-scene-index="${entry.index}"><div class="scene-marker-title"><span class="scene-star" aria-hidden="true"></span><span class="scene-marker-badge">#${entry.index}</span><span class="scene-marker-name">${escape(entry.name)}</span></div><div class="scene-marker-nav">${prevBtn}${nextBtn}</div></div>`;
+  };
+
   const messages = targetBlocks
     .map((b) => {
+      const sceneEntry = startMarkerByBlockId.get(b.id);
+      const scenePrefix = sceneEntry ? `${buildSceneMarkerHtml(sceneEntry)}\n` : '';
       const fileOriginals = parsedOriginals[b.sourceFileIndex ?? 0] ?? [];
       const source =
         b.sourceIndex === undefined ? {} : (fileOriginals[b.sourceIndex] ?? {});
@@ -326,7 +387,7 @@ export function exportLog(
           : '';
         const textEl = `<div class="message-text"${textAttr ? ` style="${escape(textAttr)}"` : ''}>${escape(b.text)}</div>`;
         const diceEl = buildRollElement(b.diceResult, diceAttr);
-        return `<article class="message system"${dataCh}${panelAttr ? ` style="${escape(panelAttr)}"` : ''}>${headerEl}${textEl}${diceEl}</article>`;
+        return `${scenePrefix}<article class="message system"${dataCh}${panelAttr ? ` style="${escape(panelAttr)}"` : ''}>${headerEl}${textEl}${diceEl}</article>`;
       }
 
       const normCh = settings.showChannel && b.channel ? b.channel : '';
@@ -369,7 +430,7 @@ export function exportLog(
       const diceEl = buildRollElement(b.diceResult, diceAttr);
       const contentEl = `<div class="message-content">${headerEl}<div class="message-text"${textAttr ? ` style="${escape(textAttr)}"` : ''}>${escape(b.text)}</div>${diceEl}</div>`;
       const noAvatarClass = styled.avatarHidden ? ' no-avatar' : '';
-      return `<article class="message${noAvatarClass}"${dataCh}${panelAttr ? ` style="${escape(panelAttr)}"` : ''}>${avatarEl}${contentEl}</article>`;
+      return `${scenePrefix}<article class="message${noAvatarClass}"${dataCh}${panelAttr ? ` style="${escape(panelAttr)}"` : ''}>${avatarEl}${contentEl}</article>`;
     })
     .join('\n');
 
@@ -390,5 +451,20 @@ export function exportLog(
       : '';
   const titleStyle = `.log-title,h1{font-size:${globalStyle.titleSize}px;margin:24px 0;color:${globalStyle.titleColor};text-align:${globalStyle.titleAlign}}`;
 
-  return `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${escape(p.title)}</title><style>:root{color-scheme:dark;color:${bodyColor};background:${pageBg}}*{box-sizing:border-box}body{min-width:280px;margin:0;background:${pageBg};color:${bodyColor};font-family:${bodyFont}}.message-list{${listGapCss}width:100%;max-width:${globalStyle.containerWidth}px;margin:0 auto;padding:0 24px 48px}${titleStyle}.message{display:grid;grid-template-columns:40px minmax(0,1fr);column-gap:12px;padding:16px 0;border-bottom:1px solid ${globalStyle.dividerColor}}.message.no-avatar{grid-template-columns:minmax(0,1fr);column-gap:0}.message.system{display:block;padding-left:${systemIndent}px;color:${systemColor}}.avatar,.avatar-spacer{width:40px;height:40px}.avatar{display:block;background-repeat:no-repeat;background-size:100% 100%}${avatarCss}.avatar.is-diamond{display:inline-flex;align-items:center;justify-content:center;background:transparent;overflow:visible}.avatar-frame.is-diamond{display:flex;align-items:center;justify-content:center;overflow:hidden;box-sizing:border-box;flex-shrink:0}.avatar-inner{display:block;background-repeat:no-repeat;background-size:cover;background-position:center;flex-shrink:0}.message-header{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px}.speaker{color:var(--speaker-color);font-size:14px;font-weight:bold}.timestamp,.edited,.channel-name{color:${globalStyle.metaColor};font-size:12px}.message-text,.roll-result{font-size:${globalStyle.messageDefaults.fontSize ?? 16}px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}.roll-result{display:block}</style></head><body><main class="message-list"><h1 class="log-title">${escape(p.title)}</h1>${messages}</main></body></html>`;
+  const sceneTocHtml =
+    exportedScenes.length > 0
+      ? `<nav id="scene-toc" class="scene-toc" aria-label="장면 목차"><details open><summary class="scene-toc-summary"><span class="scene-toc-heading"><span class="scene-star" aria-hidden="true">🎥</span><span>장면 목차</span></span><span class="scene-toc-count">${exportedScenes.length}개 장면</span></summary><ol class="scene-toc-list">${exportedScenes
+        .map(
+          (entry) =>
+            `<li class="scene-toc-item"><a class="scene-toc-link" href="#${entry.anchorId}"><span class="scene-toc-num">#${entry.index}</span><span class="scene-toc-name">${escape(entry.name)}</span></a></li>`,
+        )
+        .join('')}</ol></details></nav>`
+      : '';
+
+  const sceneTocCss =
+    exportedScenes.length > 0
+      ? `html{scroll-behavior:smooth}.scene-toc{margin:0 0 20px;border:1px solid ${globalStyle.dividerColor};border-radius:10px;background:rgba(128,128,128,.08)}.scene-toc-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;cursor:pointer;font-weight:700;font-size:14px;list-style:none}.scene-toc-summary::-webkit-details-marker{display:none}.scene-toc-heading{display:inline-flex;align-items:center;gap:6px}.scene-star{color:#fbbf24}.scene-toc-count{font-size:12px;font-weight:500;color:${globalStyle.metaColor}}.scene-toc-list{list-style:none;margin:0;padding:0 12px 12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px}.scene-toc-link{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:7px;border:1px solid ${globalStyle.dividerColor};background:rgba(128,128,128,.06);color:inherit;text-decoration:none;font-size:13px}.scene-toc-link:hover{border-color:${globalStyle.metaColor};background:rgba(128,128,128,.14)}.scene-toc-num{font-weight:700;color:#fbbf24;font-size:12px;flex-shrink:0}.scene-toc-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.scene-toc-meta{font-size:11px;color:${globalStyle.metaColor};flex-shrink:0}.scene-marker{scroll-margin-top:16px;margin:20px 0 8px;padding:10px 14px;border:1px solid ${globalStyle.dividerColor};border-left:4px solid #fbbf24;border-radius:8px;background:rgba(128,128,128,.09);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}.scene-marker-title{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 200px}.scene-marker-badge{font-size:12px;font-weight:700;color:#fbbf24;flex-shrink:0}.scene-marker-name{font-size:15px;font-weight:700;overflow-wrap:anywhere}.scene-marker-count{font-size:12px;color:${globalStyle.metaColor};flex-shrink:0}.scene-marker-nav{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}.scene-nav-btn{display:inline-flex;align-items:center;justify-content:center;padding:4px 9px;border-radius:6px;border:1px solid ${globalStyle.dividerColor};background:rgba(128,128,128,.08);color:inherit;text-decoration:none;font-size:12px;line-height:1.3;white-space:nowrap}a.scene-nav-btn:hover{border-color:${globalStyle.metaColor};background:rgba(128,128,128,.18)}.scene-nav-btn.is-disabled{opacity:.38;cursor:default}`
+      : '';
+
+  return `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${escape(p.title)}</title><style>:root{color-scheme:dark;color:${bodyColor};background:${pageBg}}*{box-sizing:border-box}body{min-width:280px;margin:0;background:${pageBg};color:${bodyColor};font-family:${bodyFont}}.message-list{${listGapCss}width:100%;max-width:${globalStyle.containerWidth}px;margin:0 auto;padding:0 24px 48px}${titleStyle}.message{display:grid;grid-template-columns:40px minmax(0,1fr);column-gap:12px;padding:16px 0;border-bottom:1px solid ${globalStyle.dividerColor}}.message.no-avatar{grid-template-columns:minmax(0,1fr);column-gap:0}.message.system{display:block;padding-left:${systemIndent}px;color:${systemColor}}.avatar,.avatar-spacer{width:40px;height:40px}.avatar{display:block;background-repeat:no-repeat;background-size:100% 100%}${avatarCss}.avatar.is-diamond{display:inline-flex;align-items:center;justify-content:center;background:transparent;overflow:visible}.avatar-frame.is-diamond{display:flex;align-items:center;justify-content:center;overflow:hidden;box-sizing:border-box;flex-shrink:0}.avatar-inner{display:block;background-repeat:no-repeat;background-size:cover;background-position:center;flex-shrink:0}.message-header{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px}.speaker{color:var(--speaker-color);font-size:14px;font-weight:bold}.timestamp,.edited,.channel-name{color:${globalStyle.metaColor};font-size:12px}.message-text,.roll-result{font-size:${globalStyle.messageDefaults.fontSize ?? 16}px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}.roll-result{display:block}${sceneTocCss}</style></head><body><main class="message-list"><h1 class="log-title">${escape(p.title)}</h1>${sceneTocHtml}${messages}</main></body></html>`;
 }
