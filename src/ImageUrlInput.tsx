@@ -9,6 +9,7 @@ export function ImageUrlInput({
   value,
   disabled = false,
   placeholder = '이미지 URL (https://…) 또는 파일 업로드',
+  ariaLabel = '아바타 이미지 URL',
   onChange,
   onClose,
 }: {
@@ -17,6 +18,7 @@ export function ImageUrlInput({
   value: string;
   disabled?: boolean;
   placeholder?: string;
+  ariaLabel?: string;
   onChange: (nextValue: string) => void;
   onClose?: () => void;
 }) {
@@ -26,7 +28,7 @@ export function ImageUrlInput({
         ref={inputRef}
         className="image-url-input"
         type="url"
-        aria-label="아바타 이미지 URL"
+        aria-label={ariaLabel}
         placeholder={placeholder}
         disabled={disabled}
         value={value}

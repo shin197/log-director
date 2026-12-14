@@ -100,7 +100,10 @@ export function ExportDialog({
     const urls = [
       ...new Set(
         project.blocks
-          .map((b: Block) => resolveImageUrl(b.iconUrl, project.images).trim())
+          .flatMap((b: Block) => [
+            resolveImageUrl(b.iconUrl, project.images).trim(),
+            resolveImageUrl(b.nodeData?.imageUrl, project.images).trim(),
+          ])
           .filter((u) => /^https?:\/\//i.test(u) && !(u in urlToBase64)),
       ),
     ];

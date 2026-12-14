@@ -75,6 +75,7 @@ export function collectReferencedImageKeys(p: Project): Set<string> {
   }
   for (const b of p.blocks) {
     addRef(b.iconUrl);
+    addRef(b.nodeData?.imageUrl);
   }
   if (p.quickSlots) {
     for (const slot of Object.values(p.quickSlots)) {
@@ -154,11 +155,20 @@ function processProjectImagePool(p: Project, pruneUnused: boolean): Project {
 
   let blocksChanged = false;
   const nextBlocks: Block[] = p.blocks.map((b) => {
-    if (!b.iconUrl) return b;
-    const nextIconUrl = normalizeRef(b.iconUrl);
-    if (nextIconUrl !== b.iconUrl) {
+    const nextIconUrl = b.iconUrl ? normalizeRef(b.iconUrl) : b.iconUrl;
+    const rawNodeImage = b.nodeData?.imageUrl;
+    const nextNodeImage = rawNodeImage ? normalizeRef(rawNodeImage) : rawNodeImage;
+    const iconChanged = Boolean(b.iconUrl) && nextIconUrl !== b.iconUrl;
+    const nodeImgChanged = Boolean(rawNodeImage) && nextNodeImage !== rawNodeImage;
+    if (iconChanged || nodeImgChanged) {
       blocksChanged = true;
-      return { ...b, iconUrl: nextIconUrl };
+      return {
+        ...b,
+        ...(iconChanged ? { iconUrl: nextIconUrl } : {}),
+        ...(nodeImgChanged && b.nodeData
+          ? { nodeData: { ...b.nodeData, imageUrl: nextNodeImage } }
+          : {}),
+      };
     }
     return b;
   });
@@ -276,6 +286,7 @@ export function collectExternalImageUrls(p: Project): Set<string> {
   }
   for (const b of p.blocks) {
     checkUrl(b.iconUrl);
+    checkUrl(b.nodeData?.imageUrl);
   }
   if (p.quickSlots) {
     for (const slot of Object.values(p.quickSlots)) {
@@ -327,9 +338,19 @@ export function embedExternalImagesInProject(
   }));
 
   const nextBlocks = p.blocks.map((b) => {
-    const nextUrl = replaceUrl(b.iconUrl);
-    if (nextUrl === b.iconUrl) return b;
-    return { ...b, iconUrl: nextUrl };
+    const nextUrl = b.iconUrl ? replaceUrl(b.iconUrl) : b.iconUrl;
+    const rawNodeImage = b.nodeData?.imageUrl;
+    const nextNodeImg = rawNodeImage ? replaceUrl(rawNodeImage) : rawNodeImage;
+    const iconChanged = nextUrl !== b.iconUrl;
+    const nodeImgChanged = Boolean(rawNodeImage) && nextNodeImg !== rawNodeImage;
+    if (!iconChanged && !nodeImgChanged) return b;
+    return {
+      ...b,
+      ...(iconChanged ? { iconUrl: nextUrl } : {}),
+      ...(nodeImgChanged && b.nodeData
+        ? { nodeData: { ...b.nodeData, imageUrl: nextNodeImg } }
+        : {}),
+    };
   });
 
   let nextQuickSlots = p.quickSlots;

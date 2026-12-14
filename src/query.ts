@@ -1,10 +1,19 @@
 import type { Block, Character, Scene } from './core.ts';
+import { getNodeType, isSpecialNode } from './nodes.ts';
 import type { StyleCard } from './styles.ts';
 import { SYSTEM_CHARACTER_ID } from './systemCharacter.ts';
 import { computeSceneRanges, type SceneRange } from './scenes.ts';
 
 export type SearchFieldKey = 'from' | 'in' | 'dice' | 'is' | 'scene' | 'style' | 'text';
-export type IsFlag = 'dice' | 'system' | 'normal' | 'unlinked';
+export type IsFlag =
+  | 'dice'
+  | 'system'
+  | 'normal'
+  | 'unlinked'
+  | 'node'
+  | 'image'
+  | 'divider'
+  | 'spacer';
 
 export type SearchChip = {
   id: string;
@@ -43,6 +52,12 @@ export const IS_FLAGS: {
     description: '캐릭터와 연결되지 않은 사용자 지정 캐릭터만',
     icon: '⛓',
   },
+  {
+    value: 'node',
+    label: '특수 노드',
+    description: '이미지·구분선·여백 등 특수 노드만',
+    icon: '🧩',
+  },
 ];
 
 function isSystemBlock(b: Block): boolean {
@@ -50,7 +65,7 @@ function isSystemBlock(b: Block): boolean {
 }
 
 function getSpeakerNames(b: Block, characters?: Character[]): string[] {
-  if (isSystemBlock(b)) return [];
+  if (isSystemBlock(b) || isSpecialNode(b)) return [];
   const names: string[] = [];
   if (b.speaker) names.push(b.speaker);
   if (b.characterId && characters) {
@@ -429,7 +444,7 @@ export function compileQuery(
         break;
       case 'from':
         match = (b) => {
-          if (isSystemBlock(b)) return false;
+          if (isSystemBlock(b) || isSpecialNode(b)) return false;
           const speakers = getSpeakerNames(b, characters);
           return speakers.some((name) => name.toLowerCase().includes(value));
         };
@@ -495,9 +510,13 @@ export function compileQuery(
         } else if (value === 'system') {
           match = (b) => isSystemBlock(b);
         } else if (value === 'normal') {
-          match = (b) => !isSystemBlock(b);
+          match = (b) => !isSystemBlock(b) && !isSpecialNode(b);
         } else if (value === 'unlinked') {
-          match = (b) => !isSystemBlock(b) && !b.characterId;
+          match = (b) => !isSystemBlock(b) && !isSpecialNode(b) && !b.characterId;
+        } else if (value === 'node') {
+          match = (b) => isSpecialNode(b);
+        } else if (value === 'image' || value === 'divider' || value === 'spacer') {
+          match = (b) => getNodeType(b) === value;
         } else {
           throw Error(`알 수 없는 is 조건: ${value}`);
         }

@@ -44,6 +44,7 @@ import {
   setQuickCharacterSlot,
 } from './quickSlots';
 import { SearchBar } from './SearchBar';
+import { getNodeSummaryLabel, getNodeTypeLabel, isSpecialNode } from './nodes';
 import { RestoreDialog } from './RestoreDialog';
 import { HelpSheet, type HelpContext } from './HelpSheet';
 import {
@@ -482,6 +483,10 @@ function App() {
   }
 
   function eyedropBlock(b: Block) {
+    if (isSpecialNode(b)) {
+      setNotice('특수 노드는 화자 스포이트를 지원하지 않습니다.');
+      return;
+    }
     const isSystem = b.sourceType === 'system' || b.characterId === SYSTEM_CHARACTER_ID;
     const linked = b.characterId
       ? (p.characters ?? []).find((c) => c.id === b.characterId)
@@ -1534,16 +1539,28 @@ function App() {
               {parsedJumpTarget ? (
                 <span
                   className="jump-preview"
-                  title={`${parsedJumpTarget.speaker || '익명'}: ${parsedJumpTarget.text}`}
+                  title={
+                    isSpecialNode(parsedJumpTarget)
+                      ? getNodeSummaryLabel(parsedJumpTarget)
+                      : `${parsedJumpTarget.speaker || '익명'}: ${parsedJumpTarget.text}`
+                  }
                 >
                   <strong className="jump-preview-speaker">
-                    {parsedJumpTarget.speaker || '익명'}
+                    {isSpecialNode(parsedJumpTarget)
+                      ? getNodeTypeLabel(parsedJumpTarget.nodeType ?? 'message')
+                      : parsedJumpTarget.speaker || '익명'}
                   </strong>
                   <span className="jump-preview-text">
-                    {parsedJumpTarget.text
-                      ? parsedJumpTarget.text.slice(0, 32) +
-                      (parsedJumpTarget.text.length > 32 ? '…' : '')
-                      : (parsedJumpTarget.diceResult || '(빈 메시지)')}
+                    {(() => {
+                      const previewStr = isSpecialNode(parsedJumpTarget)
+                        ? getNodeSummaryLabel(parsedJumpTarget)
+                        : parsedJumpTarget.text ||
+                          parsedJumpTarget.diceResult ||
+                          '(빈 메시지)';
+                      return previewStr.length > 32
+                        ? previewStr.slice(0, 32) + '…'
+                        : previewStr;
+                    })()}
                   </span>
                 </span>
               ) : jumpValue.trim() ? (

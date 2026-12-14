@@ -4,6 +4,13 @@ import { hashDataUri, resolveImageUrl } from './imagePool.ts';
 import { compileQuery, sanitizeLiveQuery } from './query.ts';
 import { computeSceneRanges } from './scenes.ts';
 import {
+  clampSpacerHeight,
+  getImageMaxWidthCss,
+  getNodeType,
+  normalizeDividerStyle,
+  normalizeImageSize,
+} from './nodes.ts';
+import {
   buildMessageStyleObjects,
   createStyleResolver,
   defaultGlobalStyle,
@@ -118,6 +125,41 @@ export function exportLog(
     };
 
     const messages = targetBlocks.map((b) => {
+      const nodeType = getNodeType(b);
+      if (nodeType !== 'message') {
+        const entry: Record<string, unknown> = {
+          type: nodeType,
+          text: b.text,
+        };
+        if (settings.showChannel) {
+          entry.channelName = b.channel ?? '';
+          entry.channel =
+            entry.channelName === '메인'
+              ? 'main'
+              : entry.channelName === '잡담'
+                ? 'other'
+                : entry.channelName;
+        }
+        if (nodeType === 'image') {
+          const img = resolveIcon(b.nodeData?.imageUrl);
+          if (/^data:image\//i.test(img)) {
+            entry.imageRef = getOrCreateImageKey(img);
+          } else {
+            entry.imageUrl = img;
+          }
+          entry.imageSize = normalizeImageSize(b.nodeData?.imageSize);
+          if (b.text) entry.caption = b.text;
+        } else if (nodeType === 'divider') {
+          entry.dividerStyle = normalizeDividerStyle(b.nodeData?.dividerStyle);
+          if (b.nodeData?.dividerColor) {
+            entry.dividerColor = b.nodeData.dividerColor;
+          }
+        } else if (nodeType === 'spacer') {
+          entry.spacerHeight = clampSpacerHeight(b.nodeData?.spacerHeight);
+        }
+        return entry;
+      }
+
       const fileOriginals = parsedOriginals[b.sourceFileIndex ?? 0] ?? [];
       const source =
         b.sourceIndex === undefined ? {} : (fileOriginals[b.sourceIndex] ?? {});
@@ -202,6 +244,22 @@ export function exportLog(
       `${p.title}\n========================================\n\n` +
       targetBlocks
         .map((b) => {
+          const nodeType = getNodeType(b);
+          if (nodeType === 'image') {
+            const img = resolveIcon(b.nodeData?.imageUrl);
+            const parts = ['[이미지]', b.text.trim(), img ? `(${img})` : ''].filter(
+              Boolean,
+            );
+            return parts.join(' ');
+          }
+          if (nodeType === 'divider') {
+            return b.text.trim()
+              ? `──────── ${b.text.trim()} ────────`
+              : '────────────────────';
+          }
+          if (nodeType === 'spacer') {
+            return '';
+          }
           const isSys = b.sourceType === 'system';
           const time = displayTime(b.timestamp, settings);
           const showCh = isSys
@@ -224,6 +282,20 @@ export function exportLog(
       `# ${md(p.title)}\n\n---\n\n` +
       targetBlocks
         .map((b) => {
+          const nodeType = getNodeType(b);
+          if (nodeType === 'image') {
+            const img = resolveIcon(b.nodeData?.imageUrl);
+            const cap = b.text.trim();
+            if (!img) return cap ? `*[이미지: ${md(cap)}]*` : '*[이미지]*';
+            return `![${md(cap || '이미지')}](${img})${cap ? `\n*${md(cap)}*` : ''}`;
+          }
+          if (nodeType === 'divider') {
+            const label = b.text.trim();
+            return label ? `---\n\n*${md(label)}*` : '---';
+          }
+          if (nodeType === 'spacer') {
+            return '&nbsp;';
+          }
           if (b.sourceType === 'system') {
             const sysCh =
               settings.showChannel && showSystemChannel && b.channel
@@ -343,10 +415,66 @@ export function exportLog(
     return `<div id="${entry.anchorId}" class="scene-marker" data-scene-index="${entry.index}"><div class="scene-marker-title"><span class="scene-star" aria-hidden="true"></span><span class="scene-marker-badge">#${entry.index}</span><span class="scene-marker-name">${escape(entry.name)}</span></div><div class="scene-marker-nav">${prevBtn}${nextBtn}</div></div>`;
   };
 
+  let hasSpecialNodes = false;
+
   const messages = targetBlocks
     .map((b) => {
       const sceneEntry = startMarkerByBlockId.get(b.id);
       const scenePrefix = sceneEntry ? `${buildSceneMarkerHtml(sceneEntry)}\n` : '';
+      const nodeType = getNodeType(b);
+      if (nodeType !== 'message') {
+        hasSpecialNodes = true;
+        const normCh = settings.showChannel && b.channel ? b.channel : '';
+        const dataCh = normCh ? ` data-channel="${escape(toChannelCode(normCh))}"` : '';
+        const msgProps = resolveStyle(b);
+        const styled = buildMessageStyleObjects(msgProps, globalStyle.dividerColor);
+        const panelAttr = styleObjectToCssString(styled.panelStyle);
+
+        if (nodeType === 'image') {
+          const resolvedImg = resolveIcon(b.nodeData?.imageUrl);
+          const safeImg = resolvedImg && isSafeImageUrl(resolvedImg) ? resolvedImg : '';
+          const size = normalizeImageSize(b.nodeData?.imageSize);
+          const maxW = getImageMaxWidthCss(size);
+          const caption = b.text.trim();
+          const imgEl = safeImg
+            ? `<img class="node-image-img" src="${escape(safeImg)}" alt="${escape(caption || '이미지')}" loading="lazy" />`
+            : `<div class="node-image-missing">이미지 없음</div>`;
+          const captionEl = caption
+            ? `<figcaption class="node-image-caption">${escape(caption)}</figcaption>`
+            : '';
+          return `${scenePrefix}<article class="message log-node log-node-image size-${size}" data-node-type="image" data-image-size="${size}"${dataCh}${panelAttr ? ` style="${escape(panelAttr)}"` : ''}><figure class="node-image-figure" style="max-width:${maxW}">${imgEl}${captionEl}</figure></article>`;
+        }
+
+        if (nodeType === 'divider') {
+          const divStyle = normalizeDividerStyle(b.nodeData?.dividerStyle);
+          const divColor = b.nodeData?.dividerColor?.trim() || '';
+          const label = b.text.trim();
+          const lineColor = divColor || globalStyle.dividerColor;
+          const borderStyle =
+            divStyle === 'dashed' || divStyle === 'dotted' || divStyle === 'double'
+              ? divStyle
+              : 'solid';
+          const borderWidth = divStyle === 'double' ? '3px' : '1px';
+          const lineCss = `border-top:${borderWidth} ${borderStyle} ${lineColor}`;
+          const centerContent =
+            divStyle === 'ornament'
+              ? label
+                ? `✦ ${escape(label)} ✦`
+                : '✦'
+              : label
+                ? escape(label)
+                : '';
+          const labelColorAttr = divColor ? ` style="color:${escape(divColor)}"` : '';
+          const innerHtml = centerContent
+            ? `<span class="node-divider-line" style="${escape(lineCss)}"></span><span class="node-divider-label"${labelColorAttr}>${centerContent}</span><span class="node-divider-line" style="${escape(lineCss)}"></span>`
+            : `<span class="node-divider-line" style="${escape(lineCss)}"></span>`;
+          return `${scenePrefix}<article class="message log-node log-node-divider style-${divStyle}" data-node-type="divider" data-divider-style="${divStyle}"${divColor ? ` data-divider-color="${escape(divColor)}"` : ''}${dataCh}${panelAttr ? ` style="${escape(panelAttr)}"` : ''}>${innerHtml}</article>`;
+        }
+
+        const height = clampSpacerHeight(b.nodeData?.spacerHeight);
+        return `${scenePrefix}<article class="message log-node log-node-spacer" data-node-type="spacer" data-spacer-height="${height}"${dataCh} style="height:${height}px" aria-hidden="true"></article>`;
+      }
+
       const fileOriginals = parsedOriginals[b.sourceFileIndex ?? 0] ?? [];
       const source =
         b.sourceIndex === undefined ? {} : (fileOriginals[b.sourceIndex] ?? {});
@@ -466,5 +594,9 @@ export function exportLog(
       ? `html{scroll-behavior:smooth}.scene-toc{margin:0 0 20px;border:1px solid ${globalStyle.dividerColor};border-radius:10px;background:rgba(128,128,128,.08)}.scene-toc-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;cursor:pointer;font-weight:700;font-size:14px;list-style:none}.scene-toc-summary::-webkit-details-marker{display:none}.scene-toc-heading{display:inline-flex;align-items:center;gap:6px}.scene-star{color:#fbbf24}.scene-toc-count{font-size:12px;font-weight:500;color:${globalStyle.metaColor}}.scene-toc-list{list-style:none;margin:0;padding:0 12px 12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px}.scene-toc-link{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:7px;border:1px solid ${globalStyle.dividerColor};background:rgba(128,128,128,.06);color:inherit;text-decoration:none;font-size:13px}.scene-toc-link:hover{border-color:${globalStyle.metaColor};background:rgba(128,128,128,.14)}.scene-toc-num{font-weight:700;color:#fbbf24;font-size:12px;flex-shrink:0}.scene-toc-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.scene-toc-meta{font-size:11px;color:${globalStyle.metaColor};flex-shrink:0}.scene-marker{scroll-margin-top:16px;margin:20px 0 8px;padding:10px 14px;border:1px solid ${globalStyle.dividerColor};border-left:4px solid #fbbf24;border-radius:8px;background:rgba(128,128,128,.09);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}.scene-marker-title{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 200px}.scene-marker-badge{font-size:12px;font-weight:700;color:#fbbf24;flex-shrink:0}.scene-marker-name{font-size:15px;font-weight:700;overflow-wrap:anywhere}.scene-marker-count{font-size:12px;color:${globalStyle.metaColor};flex-shrink:0}.scene-marker-nav{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}.scene-nav-btn{display:inline-flex;align-items:center;justify-content:center;padding:4px 9px;border-radius:6px;border:1px solid ${globalStyle.dividerColor};background:rgba(128,128,128,.08);color:inherit;text-decoration:none;font-size:12px;line-height:1.3;white-space:nowrap}a.scene-nav-btn:hover{border-color:${globalStyle.metaColor};background:rgba(128,128,128,.18)}.scene-nav-btn.is-disabled{opacity:.38;cursor:default}`
       : '';
 
-  return `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${escape(p.title)}</title><style>:root{color-scheme:dark;color:${bodyColor};background:${pageBg}}*{box-sizing:border-box}body{min-width:280px;margin:0;background:${pageBg};color:${bodyColor};font-family:${bodyFont}}.message-list{${listGapCss}width:100%;max-width:${globalStyle.containerWidth}px;margin:0 auto;padding:0 24px 48px}${titleStyle}.message{display:grid;grid-template-columns:40px minmax(0,1fr);column-gap:12px;padding:16px 0;border-bottom:1px solid ${globalStyle.dividerColor}}.message.no-avatar{grid-template-columns:minmax(0,1fr);column-gap:0}.message.system{display:block;padding-left:${systemIndent}px;color:${systemColor}}.avatar,.avatar-spacer{width:40px;height:40px}.avatar{display:block;background-repeat:no-repeat;background-size:100% 100%}${avatarCss}.avatar.is-diamond{display:inline-flex;align-items:center;justify-content:center;background:transparent;overflow:visible}.avatar-frame.is-diamond{display:flex;align-items:center;justify-content:center;overflow:hidden;box-sizing:border-box;flex-shrink:0}.avatar-inner{display:block;background-repeat:no-repeat;background-size:cover;background-position:center;flex-shrink:0}.message-header{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px}.speaker{color:var(--speaker-color);font-size:14px;font-weight:bold}.timestamp,.edited,.channel-name{color:${globalStyle.metaColor};font-size:12px}.message-text,.roll-result{font-size:${globalStyle.messageDefaults.fontSize ?? 16}px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}.roll-result{display:block}${sceneTocCss}</style></head><body><main class="message-list"><h1 class="log-title">${escape(p.title)}</h1>${sceneTocHtml}${messages}</main></body></html>`;
+  const specialNodeCss = hasSpecialNodes
+    ? `.log-node{display:block;grid-template-columns:none}.log-node-image{text-align:center}.node-image-figure{margin:0 auto;display:flex;flex-direction:column;align-items:center;gap:8px}.node-image-img{display:block;max-width:100%;height:auto;border-radius:8px}.node-image-caption{font-size:13px;color:${globalStyle.metaColor};text-align:center;white-space:pre-wrap;overflow-wrap:anywhere}.node-image-missing{padding:16px;border:1px dashed ${globalStyle.dividerColor};border-radius:8px;color:${globalStyle.metaColor};font-size:13px}.log-node-divider{display:flex;align-items:center;gap:12px;border-bottom:0;padding:18px 0}.node-divider-line{flex:1;height:0;min-width:16px}.node-divider-label{font-size:13px;font-weight:600;color:${globalStyle.metaColor};white-space:pre-wrap;text-align:center;flex-shrink:0}.log-node-spacer{display:block;padding:0;margin:0;border-bottom:0}`
+    : '';
+
+  return `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${escape(p.title)}</title><style>:root{color-scheme:dark;color:${bodyColor};background:${pageBg}}*{box-sizing:border-box}body{min-width:280px;margin:0;background:${pageBg};color:${bodyColor};font-family:${bodyFont}}.message-list{${listGapCss}width:100%;max-width:${globalStyle.containerWidth}px;margin:0 auto;padding:0 24px 48px}${titleStyle}.message{display:grid;grid-template-columns:40px minmax(0,1fr);column-gap:12px;padding:16px 0;border-bottom:1px solid ${globalStyle.dividerColor}}.message.no-avatar{grid-template-columns:minmax(0,1fr);column-gap:0}.message.system{display:block;padding-left:${systemIndent}px;color:${systemColor}}.avatar,.avatar-spacer{width:40px;height:40px}.avatar{display:block;background-repeat:no-repeat;background-size:100% 100%}${avatarCss}.avatar.is-diamond{display:inline-flex;align-items:center;justify-content:center;background:transparent;overflow:visible}.avatar-frame.is-diamond{display:flex;align-items:center;justify-content:center;overflow:hidden;box-sizing:border-box;flex-shrink:0}.avatar-inner{display:block;background-repeat:no-repeat;background-size:cover;background-position:center;flex-shrink:0}.message-header{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px}.speaker{color:var(--speaker-color);font-size:14px;font-weight:bold}.timestamp,.edited,.channel-name{color:${globalStyle.metaColor};font-size:12px}.message-text,.roll-result{font-size:${globalStyle.messageDefaults.fontSize ?? 16}px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}.roll-result{display:block}${specialNodeCss}${sceneTocCss}</style></head><body><main class="message-list"><h1 class="log-title">${escape(p.title)}</h1>${sceneTocHtml}${messages}</main></body></html>`;
 }

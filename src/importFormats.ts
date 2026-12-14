@@ -1,4 +1,5 @@
 import type { Block } from './core.ts';
+import { normalizeNodeData } from './nodes.ts';
 
 export function isSafeImageUrl(url?: string): boolean {
   if (!url) return false;
@@ -72,6 +73,82 @@ export function parseHtmlLog(
         dataChannelMatch?.[2] ?? '',
         channelSpanMatch ? decodeHtml(channelSpanMatch[2]) : undefined,
       );
+
+      const nodeTypeMatch = attrs.match(/data-node-type\s*=\s*(["'])(.*?)\1/i);
+      const rawNodeType = nodeTypeMatch?.[2];
+      if (
+        rawNodeType === 'image' ||
+        rawNodeType === 'divider' ||
+        rawNodeType === 'spacer'
+      ) {
+        if (rawNodeType === 'image') {
+          const imgSrcMatch = inner.match(/<img\b[^>]*\bsrc\s*=\s*(["'])(.*?)\1/i);
+          const capMatch = inner.match(
+            /<figcaption[^>]*>([\s\S]*?)<\/figcaption>/i,
+          );
+          const sizeMatch = attrs.match(/data-image-size\s*=\s*(["'])(.*?)\1/i);
+          const rawUrl = imgSrcMatch ? decodeHtml(imgSrcMatch[2]).trim() : '';
+          blocks.push({
+            id: crypto.randomUUID(),
+            sourceIndex: i,
+            characterId: null,
+            speaker: '',
+            text: capMatch ? decodeHtml(capMatch[1]).trim() : '',
+            diceResult: '',
+            channel,
+            sourceType: '',
+            nodeType: 'image',
+            nodeData: normalizeNodeData('image', {
+              imageUrl: isSafeImageUrl(rawUrl) ? rawUrl : '',
+              imageSize: sizeMatch?.[2],
+            }),
+          });
+          continue;
+        }
+        if (rawNodeType === 'divider') {
+          const styleMatch = attrs.match(/data-divider-style\s*=\s*(["'])(.*?)\1/i);
+          const colorMatch = attrs.match(/data-divider-color\s*=\s*(["'])(.*?)\1/i);
+          const labelMatch = inner.match(
+            /<span[^>]*class\s*=\s*(["'])[^"']*\bnode-divider-label\b[^"']*\1[^>]*>([\s\S]*?)<\/span>/i,
+          );
+          let label = labelMatch ? decodeHtml(labelMatch[2]).trim() : '';
+          if (styleMatch?.[2] === 'ornament') {
+            label = label.replace(/^✦\s*|\s*✦$/g, '').trim();
+          }
+          blocks.push({
+            id: crypto.randomUUID(),
+            sourceIndex: i,
+            characterId: null,
+            speaker: '',
+            text: label,
+            diceResult: '',
+            channel,
+            sourceType: '',
+            nodeType: 'divider',
+            nodeData: normalizeNodeData('divider', {
+              dividerStyle: styleMatch?.[2],
+              dividerColor: colorMatch ? decodeHtml(colorMatch[2]) : '',
+            }),
+          });
+          continue;
+        }
+        const heightMatch = attrs.match(/data-spacer-height\s*=\s*(["'])(.*?)\1/i);
+        blocks.push({
+          id: crypto.randomUUID(),
+          sourceIndex: i,
+          characterId: null,
+          speaker: '',
+          text: '',
+          diceResult: '',
+          channel,
+          sourceType: '',
+          nodeType: 'spacer',
+          nodeData: normalizeNodeData('spacer', {
+            spacerHeight: heightMatch?.[2],
+          }),
+        });
+        continue;
+      }
 
       // 본문 텍스트 수집 (한 메시지 내 여러 message-text div가 있을 수 있음)
       // 시스템 메시지 등은 message-text 내부에 <span class="channel-name">[메인]</span>을 포함할 수 있으므로 제거

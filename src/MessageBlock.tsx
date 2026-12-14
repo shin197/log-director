@@ -6,7 +6,28 @@ import type { ChannelSummary } from './channels';
 import { defaultDisplay, displayTime, type DisplaySettings } from './presentation';
 import type { SelectionKeys } from './selection';
 import { useState, useEffect, useRef } from 'react';
-import type { Block, Character, Scene } from './core';
+import type {
+  Block,
+  Character,
+  DividerNodeStyle,
+  ImageNodeSize,
+  Scene,
+} from './core';
+import {
+  clampSpacerHeight,
+  DIVIDER_STYLE_OPTIONS,
+  getImageMaxWidthCss,
+  getNodeSummaryLabel,
+  getNodeType,
+  getNodeTypeLabel,
+  IMAGE_SIZE_OPTIONS,
+  MAX_SPACER_HEIGHT,
+  MIN_SPACER_HEIGHT,
+  normalizeDividerStyle,
+  normalizeImageSize,
+  normalizeNodeData,
+  SPACER_HEIGHT_PRESETS,
+} from './nodes';
 import {
   applyBulkReplacedText,
   getBulkStyleCheckboxState,
@@ -150,10 +171,16 @@ export function MessageBlock({
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const preparedDraft = () => {
     const cleanStyleIds = (draft.styleIds ?? []).filter(Boolean);
+    const draftNodeType = getNodeType(draft);
     const nextBlock: Block = {
       ...draft,
-      diceResult: dice ? draft.diceResult : '',
+      diceResult: draftNodeType === 'message' && dice ? draft.diceResult : '',
     };
+    if (draftNodeType !== 'message') {
+      nextBlock.nodeType = draftNodeType;
+      nextBlock.nodeData = normalizeNodeData(draftNodeType, draft.nodeData);
+      if (draftNodeType === 'spacer') nextBlock.text = '';
+    }
     if (cleanStyleIds.length > 0) nextBlock.styleIds = cleanStyleIds;
     else delete nextBlock.styleIds;
     return nextBlock;
@@ -192,7 +219,9 @@ export function MessageBlock({
   };
 
   const activeBlock = isBulk ? b : editing ? draft : b;
-  const isSystem = activeBlock.sourceType === 'system';
+  const nodeType = getNodeType(activeBlock);
+  const specialNode = nodeType !== 'message';
+  const isSystem = !specialNode && activeBlock.sourceType === 'system';
   const timeText = displayTime(b.timestamp, display);
 
   const bulkDiceOpen =
@@ -271,7 +300,7 @@ export function MessageBlock({
     <article
       ref={itemRef}
       data-message-id={b.id}
-      className={`log-message ${isSystem ? 'system' : ''} ${hideAvatar ? 'no-avatar' : ''} ${selected ? 'selected' : ''} ${scene ? 'has-scene' : ''} ${cut ? 'is-cut' : ''} ${isEditing ? 'editing' : ''} ${isBulk ? 'bulk-rep' : ''} ${bulkTarget ? 'bulk-target' : ''} ${onJump ? 'has-jump' : ''} ${searchMatch ? 'search-match' : ''} ${dropClass}`}
+      className={`log-message ${isSystem ? 'system' : ''} ${specialNode ? `log-node log-node-${nodeType}` : ''} ${hideAvatar ? 'no-avatar' : ''} ${selected ? 'selected' : ''} ${scene ? 'has-scene' : ''} ${cut ? 'is-cut' : ''} ${isEditing ? 'editing' : ''} ${isBulk ? 'bulk-rep' : ''} ${bulkTarget ? 'bulk-target' : ''} ${onJump ? 'has-jump' : ''} ${searchMatch ? 'search-match' : ''} ${dropClass}`}
       style={articlePanelStyle}
       draggable={!isEditing && !bulkDisabled && !cutMode}
       onDragStart={(e) => {
@@ -328,7 +357,7 @@ export function MessageBlock({
         editing ? finish() : setEditing(true);
       }}
       tabIndex={0}
-      aria-label={`${b.speaker || '시스템'} 메시지`}
+      aria-label={specialNode ? getNodeSummaryLabel(b) : `${b.speaker || '시스템'} 메시지`}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
         if (bulkDisabled) return;
@@ -362,7 +391,7 @@ export function MessageBlock({
           </button>
         </div>
       )}
-      {!isSystem && !hideAvatar && (
+      {!isSystem && !specialNode && !hideAvatar && (
         <div
           className={`avatar ${resolvedVisualStyle?.avatarShape === 'diamond' ? 'is-diamond' : ''}`}
           style={
@@ -458,8 +487,194 @@ export function MessageBlock({
       <div className="message-content">
         {isEditing ? (
           <div className="block-editor">
-            <div className="editor-meta-row">
-              {bulkContext ? (
+            {specialNode && !bulkContext ? (
+              <div className="node-editor">
+                <div className="editor-meta-row">
+                  <span className="node-type-badge">
+                    {getNodeTypeLabel(nodeType)} 노드
+                  </span>
+                  <ChannelPicker
+                    value={draft.channel ?? ''}
+                    channels={channels}
+                    onChange={(val) => setDraft({ ...draft, channel: val })}
+                    compact
+                  />
+                </div>
+                {nodeType === 'image' && (
+                  <div className="node-editor-fields">
+                    <ImageUrlInput
+                      className="node-editor-url"
+                      ariaLabel="이미지 URL"
+                      placeholder="이미지 URL (https://…) 또는 파일 업로드"
+                      value={resolveImageUrl(draft.nodeData?.imageUrl, images)}
+                      onChange={(nextUrl) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          nodeData: {
+                            ...prev.nodeData,
+                            imageUrl: nextUrl,
+                          },
+                        }))
+                      }
+                    />
+                    <div className="node-editor-subrow">
+                      <select
+                        className="node-editor-select"
+                        aria-label="이미지 크기"
+                        value={normalizeImageSize(draft.nodeData?.imageSize)}
+                        onChange={(e) =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            nodeData: {
+                              ...prev.nodeData,
+                              imageSize: e.target.value as ImageNodeSize,
+                            },
+                          }))
+                        }
+                      >
+                        {IMAGE_SIZE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        className="node-editor-caption"
+                        aria-label="이미지 설명(캡션)"
+                        placeholder="이미지 설명/캡션 (선택)"
+                        value={draft.text}
+                        onChange={(e) => setDraft({ ...draft, text: e.target.value })}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                            e.preventDefault();
+                            finish();
+                          }
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+                {nodeType === 'divider' && (
+                  <div className="node-editor-fields">
+                    <div className="node-editor-subrow">
+                      <select
+                        className="node-editor-select"
+                        aria-label="구분선 스타일"
+                        value={normalizeDividerStyle(draft.nodeData?.dividerStyle)}
+                        onChange={(e) =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            nodeData: {
+                              ...prev.nodeData,
+                              dividerStyle: e.target.value as DividerNodeStyle,
+                            },
+                          }))
+                        }
+                      >
+                        {DIVIDER_STYLE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <ColorInput
+                        className="editor-color-group"
+                        title="구분선 색상"
+                        value={draft.nodeData?.dividerColor ?? ''}
+                        onChange={(nextColor) =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            nodeData: {
+                              ...prev.nodeData,
+                              dividerColor: nextColor,
+                            },
+                          }))
+                        }
+                      />
+                      {draft.nodeData?.dividerColor && (
+                        <button
+                          type="button"
+                          className="ghost compact-btn"
+                          onClick={() =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              nodeData: { ...prev.nodeData, dividerColor: '' },
+                            }))
+                          }
+                        >
+                          기본
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      className="node-editor-caption"
+                      aria-label="구분선 문구"
+                      placeholder="가운데 표시할 문구 (선택)"
+                      value={draft.text}
+                      onChange={(e) => setDraft({ ...draft, text: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          finish();
+                        }
+                      }}
+                    />
+                  </div>
+                )}
+                {nodeType === 'spacer' && (
+                  <div className="node-editor-fields">
+                    <div className="node-editor-subrow">
+                      <div className="composer-spacer-presets" role="group" aria-label="여백 프리셋">
+                        {SPACER_HEIGHT_PRESETS.map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            className={`compact-btn${clampSpacerHeight(draft.nodeData?.spacerHeight) === preset ? ' is-selected' : ''}`}
+                            onClick={() =>
+                              setDraft((prev) => ({
+                                ...prev,
+                                nodeData: { ...prev.nodeData, spacerHeight: preset },
+                              }))
+                            }
+                          >
+                            {preset}px
+                          </button>
+                        ))}
+                      </div>
+                      <label className="composer-spacer-custom">
+                        <input
+                          type="number"
+                          min={MIN_SPACER_HEIGHT}
+                          max={MAX_SPACER_HEIGHT}
+                          step={4}
+                          aria-label="여백 높이 (px)"
+                          value={clampSpacerHeight(draft.nodeData?.spacerHeight)}
+                          onChange={(e) =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              nodeData: {
+                                ...prev.nodeData,
+                                spacerHeight: clampSpacerHeight(e.target.value),
+                              },
+                            }))
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                              e.preventDefault();
+                              finish();
+                            }
+                          }}
+                        />
+                        <span>px</span>
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="editor-meta-row">
+                  {bulkContext ? (
                 <SpeakerPicker
                   draft={activeBlock}
                   characters={characters}
@@ -673,6 +888,8 @@ export function MessageBlock({
                 }}
               />
             )}
+              </>
+            )}
 
             <div className="editor-actions">
               <div className="editor-tools">
@@ -736,7 +953,7 @@ export function MessageBlock({
                         </button>
                       )}
                   </>
-                ) : (
+                ) : !specialNode ? (
                   <button
                     type="button"
                     className="compact-btn"
@@ -746,7 +963,7 @@ export function MessageBlock({
                   >
                     판정
                   </button>
-                )}
+                ) : null}
 
                 <div className="style-picker-popover-wrap" ref={stylePopoverRef}>
                   <button
@@ -884,7 +1101,7 @@ export function MessageBlock({
                   )}
                 </div>
               </div>
-              {!bulkContext && <>
+              {!bulkContext && !specialNode && <>
                 <button type="button" title="커서에서 분할 (Alt+D)" onClick={() => splitDraft(false)}>분할</button>
               </>}
               <button type="button" className="danger ghost" onClick={removeAction}>
@@ -897,6 +1114,97 @@ export function MessageBlock({
                 {bulkContext ? '일괄 저장' : '저장'}
               </button>
             </div>
+          </div>
+        ) : specialNode ? (
+          <div className={`node-read node-read-${nodeType}`}>
+            {display.showChannel && b.channel && (
+              <div className="node-meta-channel">
+                <span className="channel-tag">{b.channel}</span>
+              </div>
+            )}
+            {nodeType === 'image' && (() => {
+              const resolvedUrl = resolveImageUrl(b.nodeData?.imageUrl, images).trim();
+              const valid = Boolean(resolvedUrl) && isSafeImageUrl(resolvedUrl);
+              const maxW = getImageMaxWidthCss(b.nodeData?.imageSize);
+              return (
+                <figure className="node-image-figure" style={{ maxWidth: maxW }}>
+                  {valid ? (
+                    <img
+                      className="node-image-img"
+                      src={resolvedUrl}
+                      alt={b.text || '이미지'}
+                    />
+                  ) : (
+                    <div className="node-image-empty">
+                      유효한 이미지 URL이 없습니다 · 더블클릭하여 편집
+                    </div>
+                  )}
+                  {b.text.trim() && (
+                    <figcaption
+                      className="node-image-caption"
+                      style={resolvedVisualStyle?.textStyle}
+                    >
+                      {b.text}
+                    </figcaption>
+                  )}
+                </figure>
+              );
+            })()}
+            {nodeType === 'divider' && (() => {
+              const divStyle = normalizeDividerStyle(b.nodeData?.dividerStyle);
+              const divColor = b.nodeData?.dividerColor?.trim() || '';
+              const label = b.text.trim();
+              const borderStyle =
+                divStyle === 'dashed' || divStyle === 'dotted' || divStyle === 'double'
+                  ? divStyle
+                  : 'solid';
+              const borderWidth = divStyle === 'double' ? '3px' : '1px';
+              const lineColor = divColor || dividerColor || 'var(--border-strong)';
+              const centerText =
+                divStyle === 'ornament'
+                  ? label
+                    ? `✦ ${label} ✦`
+                    : '✦'
+                  : label;
+              return (
+                <div className={`node-divider-display style-${divStyle}`}>
+                  <span
+                    className="node-divider-line"
+                    style={{
+                      borderTopStyle: borderStyle,
+                      borderTopWidth: borderWidth,
+                      borderTopColor: lineColor,
+                    }}
+                  />
+                  {centerText && (
+                    <span
+                      className="node-divider-label"
+                      style={{ color: divColor || undefined }}
+                    >
+                      {centerText}
+                    </span>
+                  )}
+                  {centerText && (
+                    <span
+                      className="node-divider-line"
+                      style={{
+                        borderTopStyle: borderStyle,
+                        borderTopWidth: borderWidth,
+                        borderTopColor: lineColor,
+                      }}
+                    />
+                  )}
+                </div>
+              );
+            })()}
+            {nodeType === 'spacer' && (() => {
+              const h = clampSpacerHeight(b.nodeData?.spacerHeight);
+              return (
+                <div className="node-spacer-display" style={{ minHeight: `${h}px` }}>
+                  <span className="node-spacer-label">↕ 여백 · {h}px</span>
+                </div>
+              );
+            })()}
           </div>
         ) : (
           <div className="message-read">

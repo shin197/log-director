@@ -1,4 +1,5 @@
 import type { Block } from './core.ts';
+import { isSpecialNode } from './nodes.ts';
 import type { MergeSeparatorMode, SplitMode } from './presentation.ts';
 
 export const PAGE_SIZE = 1000;
@@ -94,6 +95,8 @@ export function mergeConsecutive(
       mergeDifferentFaces || (previous?.iconUrl ?? '') === (block.iconUrl ?? '');
     const same =
       previous &&
+      !isSpecialNode(previous) &&
+      !isSpecialNode(block) &&
       inSelection &&
       !previous.diceResult.trim() &&
       (previous.sourceType || 'normal') === (block.sourceType || 'normal') &&

@@ -14,6 +14,7 @@ import {
 } from './imagePool.ts';
 import type { DisplaySettings } from './presentation';
 import { normalizeProjectStyles, type ProjectStyles } from './styles.ts';
+import { getNodeType, normalizeNodeData } from './nodes.ts';
 export type Character = {
   id: string;
   name: string;
@@ -21,6 +22,16 @@ export type Character = {
   color: string;
   faces: { name: string; iconUrl: string }[];
   styleIds?: string[];
+};
+export type NodeType = 'message' | 'image' | 'divider' | 'spacer';
+export type ImageNodeSize = 'small' | 'medium' | 'large' | 'full';
+export type DividerNodeStyle = 'solid' | 'dashed' | 'dotted' | 'double' | 'ornament';
+export type NodeData = {
+  imageUrl?: string;
+  imageSize?: ImageNodeSize;
+  dividerStyle?: DividerNodeStyle;
+  dividerColor?: string;
+  spacerHeight?: number;
 };
 export type Block = {
   characterId?: string | null;
@@ -36,6 +47,8 @@ export type Block = {
   channel?: string;
   sourceType?: string;
   styleIds?: string[];
+  nodeType?: NodeType;
+  nodeData?: NodeData;
 };
 export type Scene = {
   id: string;
@@ -90,7 +103,11 @@ export function validateLogStudioProject(d: any): Project {
         typeof b.id === 'string' &&
         typeof b.text === 'string' &&
         (typeof b.speaker === 'string' ||
-          (b.speaker == null && b.sourceType === 'system')) &&
+          (b.speaker == null &&
+            (b.sourceType === 'system' ||
+              b.nodeType === 'image' ||
+              b.nodeType === 'divider' ||
+              b.nodeType === 'spacer'))) &&
         typeof b.diceResult === 'string',
     ) ||
     new Set(d.blocks.map((b: any) => b.id)).size !== d.blocks.length ||
@@ -106,6 +123,22 @@ export function validateLogStudioProject(d: any): Project {
   )
     throw Error('프로젝트 구조를 확인해주세요.');
   const migrated = migrateCharacters({ ...d, format: PROJECT_FORMAT });
+  migrated.blocks = migrated.blocks.map((b) => {
+    const nodeType = getNodeType(b);
+    if (nodeType === 'message') {
+      if (!b.nodeType && !b.nodeData) return b;
+      const { nodeType: _nt, nodeData: _nd, ...rest } = b;
+      return rest;
+    }
+    return {
+      ...b,
+      characterId: null,
+      speaker: b.speaker ?? '',
+      sourceType: '',
+      nodeType,
+      nodeData: normalizeNodeData(nodeType, b.nodeData),
+    };
+  });
   if (Array.isArray(d.scenes)) {
     migrated.scenes = normalizeScenes(d.scenes, migrated.blocks);
   }
@@ -209,29 +242,71 @@ export function parse(raw: string, name: string): Project {
     resolvedSourceCache.set(rawUrl, ref);
     return ref;
   };
+  const resolveImageRefOrUrl = (refVal: unknown, urlVal: unknown): string => {
+    if (typeof refVal === 'string' && refVal) {
+      if (isSafeImageUrl(refVal)) return resolveAndIntern(refVal);
+      const mapped = imagesMap?.[refVal];
+      if (typeof mapped === 'string' && isSafeImageUrl(mapped)) {
+        return resolveAndIntern(mapped);
+      }
+    } else if (typeof urlVal === 'string') {
+      return resolveAndIntern(urlVal);
+    }
+    return '';
+  };
+
   const blocks: Block[] = d.messages.map((m: any, i: number) => {
+    const isSpecialType =
+      m && (m.type === 'image' || m.type === 'divider' || m.type === 'spacer');
     if (
       !m ||
-      typeof m.text !== 'string' ||
+      (!isSpecialType && typeof m.text !== 'string') ||
+      (m.text !== undefined && typeof m.text !== 'string') ||
       (m.speaker !== undefined &&
         !(m.type === 'system' && m.speaker === null) &&
         typeof m.speaker !== 'string') ||
       (m.diceResult !== undefined && typeof m.diceResult !== 'string')
     )
       throw Error(`${i + 1}번째 메시지 형식을 확인해주세요. 원본은 변경되지 않았습니다.`);
-    let iconUrl = '';
-    if (typeof m.iconImage === 'string' && m.iconImage) {
-      if (isSafeImageUrl(m.iconImage)) {
-        iconUrl = resolveAndIntern(m.iconImage);
-      } else {
-        const mapped = imagesMap?.[m.iconImage];
-        if (typeof mapped === 'string' && isSafeImageUrl(mapped)) {
-          iconUrl = resolveAndIntern(mapped);
-        }
-      }
-    } else if (typeof m.iconUrl === 'string') {
-      iconUrl = resolveAndIntern(m.iconUrl);
+
+    if (isSpecialType) {
+      const nodeType = m.type as Exclude<NodeType, 'message'>;
+      const channel = typeof m.channelName === 'string' ? m.channelName.trim() : '';
+      const text =
+        nodeType === 'spacer'
+          ? ''
+          : typeof m.caption === 'string'
+            ? m.caption
+            : (m.text ?? '');
+      const rawData =
+        nodeType === 'image'
+          ? {
+              imageUrl: resolveImageRefOrUrl(m.imageRef, m.imageUrl),
+              imageSize: m.imageSize,
+            }
+          : nodeType === 'divider'
+            ? {
+                dividerStyle: m.dividerStyle,
+                dividerColor: m.dividerColor,
+              }
+            : {
+                spacerHeight: m.spacerHeight,
+              };
+      return {
+        id: crypto.randomUUID(),
+        sourceIndex: i,
+        characterId: null,
+        speaker: '',
+        text,
+        diceResult: '',
+        channel,
+        sourceType: '',
+        nodeType,
+        nodeData: normalizeNodeData(nodeType, rawData),
+      };
     }
+
+    const iconUrl = resolveImageRefOrUrl(m.iconImage, m.iconUrl);
     return {
       id: crypto.randomUUID(),
       sourceIndex: i,

@@ -21,7 +21,7 @@ Project = {
 
 ## 메시지와 캐릭터
 
-Block에는 id, 선택적인 characterId/sourceIndex/speaker, text, diceResult, 선택적인 color/iconUrl/timestamp/channel/sourceType이 있습니다. `blocks` 배열 순서가 편집 순서입니다. sourceIndex는 원본 messages 배열의 위치이며 재정렬해도 바꾸지 않습니다.
+Block에는 id, 선택적인 characterId/sourceIndex/speaker, text, diceResult, 선택적인 color/iconUrl/timestamp/channel/sourceType/nodeType/nodeData가 있습니다. `blocks` 배열 순서가 편집 순서입니다. sourceIndex는 원본 messages 배열의 위치이며 재정렬해도 바꾸지 않습니다. `nodeType`이 생략되거나 `'message'`이면 일반·시스템 메시지이며, `'image'`(이미지 URL·크기·캡션), `'divider'`(스타일·색상·문구), `'spacer'`(높이 px) 특수 노드를 지원합니다. 특수 노드의 이미지 URL도 내부 이미지 풀(`images`) 참조와 Base64 변환 대상에 포함되며, 연속 병합 대상에서는 제외됩니다.
 
 Character는 `{id,name,iconUrl,color,faces:[{name,iconUrl}]}`입니다. 색상은 #RRGGBB, 표정 이름 기본값은 빈 문자열입니다. 일반 캐릭터 ID는 UUID입니다. faces에는 별도의 ID가 없으므로 URL 변경과 삭제 처리를 주의하세요.
 

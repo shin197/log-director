@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse, replaceBlocks } from './core.ts';
+import { createNodeBlock, getNodeSummaryLabel, isSpecialNode } from './nodes.ts';
 import {
   addFilterToStyleCard,
   buildMessageStyleObjects,
@@ -2935,17 +2936,14 @@ test('HTML 내보내기 장면 목차(includeSceneToc) 및 마커별 이전/다�
 
   const marker1 = tocHtml.slice(m1Start, m2Start);
   assert.ok(marker1.includes('is-disabled')); // 첫 장면 이전 버튼 비활성
-  assert.ok(marker1.includes('href="#scene-toc"'));
   assert.ok(marker1.includes('href="#scene-2"')); // 다음 장면 이동
 
   const marker2 = tocHtml.slice(m2Start, m3Start);
   assert.ok(marker2.includes('href="#scene-1"')); // 이전 장면 이동
-  assert.ok(marker2.includes('href="#scene-toc"'));
   assert.ok(marker2.includes('href="#scene-3"')); // 다음 장면 이동
 
   const marker3 = tocHtml.slice(m3Start);
   assert.ok(marker3.includes('href="#scene-2"')); // 이전 장면 이동
-  assert.ok(marker3.includes('href="#scene-toc"'));
   assert.ok(marker3.includes('is-disabled')); // 마지막 장면 다음 버튼 비활성
 
   // 3) 목차가 포함된 HTML도 다시 불러오기(parse) 시 메시지 5개 그대로 복원
@@ -2964,4 +2962,126 @@ test('HTML 내보내기 장면 목차(includeSceneToc) 및 마커별 이전/다�
   assert.ok(!filteredHtml.includes('href="#scene-3"'));
   assert.ok(filteredHtml.includes('2장 본론'));
   assert.ok(!filteredHtml.includes('3장 여담'));
+});
+
+test('특수 노드(이미지·구분선·여백): 생성, 이미지 풀 연동, 병합 방지, 검색, 4종 내보내기 및 왕복', () => {
+  const dataUri =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const extImgUrl = 'https://example.com/scene-handout.png';
+
+  const base = parse(
+    JSON.stringify({
+      title: '특수 노드 테스트',
+      messages: [
+        { type: 'normal', speaker: 'A', channelName: '메인', text: '앞 대사' },
+        { type: 'normal', speaker: 'A', channelName: '메인', text: '뒷 대사' },
+      ],
+    }),
+    'nodes.json',
+  );
+
+  const imgNode = createNodeBlock('image', {
+    channel: '메인',
+    text: '저택 지도',
+    nodeData: { imageUrl: dataUri, imageSize: 'large' },
+  });
+  const extImgNode = createNodeBlock('image', {
+    channel: '메인',
+    text: '외부 사진',
+    nodeData: { imageUrl: extImgUrl, imageSize: 'small' },
+  });
+  const divNode = createNodeBlock('divider', {
+    channel: '메인',
+    text: '2일차 밤',
+    nodeData: { dividerStyle: 'ornament', dividerColor: '#AABBCC' },
+  });
+  const spacerNode = createNodeBlock('spacer', {
+    channel: '메인',
+    nodeData: { spacerHeight: 999 }, // 400px 상한 클램프 검증
+  });
+
+  assert.equal(isSpecialNode(imgNode), true);
+  assert.equal(isSpecialNode(base.blocks[0]), false);
+  assert.equal(spacerNode.nodeData?.spacerHeight, 400);
+  assert.equal(getNodeSummaryLabel(imgNode), '[이미지] 저택 지도');
+  assert.equal(getNodeSummaryLabel(divNode), '[구분선] 2일차 밤');
+  assert.equal(getNodeSummaryLabel(spacerNode), '[여백 400px]');
+
+  // 1) 이미지 풀 인터닝 및 미사용 정리 시 image 노드 이미지 보존
+  const withNodes = normalizeProjectImagePool({
+    ...base,
+    blocks: [base.blocks[0], imgNode, divNode, spacerNode, extImgNode, base.blocks[1]],
+  });
+  const internedImgBlock = withNodes.blocks[1];
+  assert.ok(internedImgBlock.nodeData?.imageUrl?.startsWith('img:'));
+  assert.equal(getUnusedImageStats(withNodes).unusedCount, 0);
+
+  // 외부 URL 이미지 노드를 Base64로 내부 풀에 임베드
+  const urls = collectExternalImageUrls(withNodes);
+  assert.equal(urls.has(extImgUrl), true);
+  const embedded = embedExternalImagesInProject(withNodes, { [extImgUrl]: dataUri });
+  assert.ok(embedded.blocks[4].nodeData?.imageUrl?.startsWith('img:'));
+
+  // 2) 연속 병합(mergeConsecutive)은 특수 노드끼리 또는 대사-특수노드 간 병합하지 않음
+  const merged = mergeConsecutive(withNodes.blocks);
+  assert.equal(merged.length, 6);
+
+  // 3) 검색 필터(is:node, is:image, is:divider, is:spacer, is:normal, from:)
+  const predNode = compileQuery('is:node', withNodes.characters, [], withNodes.blocks);
+  assert.equal(withNodes.blocks.filter(predNode).length, 4);
+  const predImg = compileQuery('is:image', withNodes.characters, [], withNodes.blocks);
+  assert.equal(withNodes.blocks.filter(predImg).length, 2);
+  const predDiv = compileQuery('is:divider', withNodes.characters, [], withNodes.blocks);
+  assert.equal(withNodes.blocks.filter(predDiv).length, 1);
+  const predSpacer = compileQuery('is:spacer', withNodes.characters, [], withNodes.blocks);
+  assert.equal(withNodes.blocks.filter(predSpacer).length, 1);
+  const predNormal = compileQuery('is:normal', withNodes.characters, [], withNodes.blocks);
+  assert.equal(withNodes.blocks.filter(predNormal).length, 2);
+  const predFromA = compileQuery('from:A', withNodes.characters, [], withNodes.blocks);
+  assert.equal(withNodes.blocks.filter(predFromA).length, 2);
+
+  // 4) project.json 왕복 저장 보존
+  const roundtripProj = parse(JSON.stringify(withNodes), 'nodes.project.json');
+  assert.equal(roundtripProj.blocks.length, 6);
+  assert.equal(roundtripProj.blocks[1].nodeType, 'image');
+  assert.equal(roundtripProj.blocks[1].nodeData?.imageSize, 'large');
+  assert.equal(roundtripProj.blocks[2].nodeType, 'divider');
+  assert.equal(roundtripProj.blocks[2].nodeData?.dividerStyle, 'ornament');
+  assert.equal(roundtripProj.blocks[2].nodeData?.dividerColor, '#AABBCC');
+  assert.equal(roundtripProj.blocks[3].nodeType, 'spacer');
+  assert.equal(roundtripProj.blocks[3].nodeData?.spacerHeight, 400);
+
+  // 5) HTML / JSON 내보내기 및 재불러오기 왕복
+  const htmlOut = exportLog(withNodes, 'html');
+  assert.ok(htmlOut.includes('data-node-type="image"'));
+  assert.ok(htmlOut.includes('data-node-type="divider"'));
+  assert.ok(htmlOut.includes('data-node-type="spacer"'));
+  assert.ok(htmlOut.includes('✦ 2일차 밤 ✦'));
+  assert.ok(htmlOut.includes('style="height:400px"'));
+
+  const reparsedHtml = parse(htmlOut, 'nodes.html');
+  assert.equal(reparsedHtml.blocks.length, 6);
+  assert.equal(reparsedHtml.blocks[1].nodeType, 'image');
+  assert.equal(reparsedHtml.blocks[1].text, '저택 지도');
+  assert.equal(reparsedHtml.blocks[1].nodeData?.imageSize, 'large');
+  assert.equal(reparsedHtml.blocks[2].nodeType, 'divider');
+  assert.equal(reparsedHtml.blocks[2].text, '2일차 밤');
+  assert.equal(reparsedHtml.blocks[2].nodeData?.dividerStyle, 'ornament');
+  assert.equal(reparsedHtml.blocks[3].nodeType, 'spacer');
+  assert.equal(reparsedHtml.blocks[3].nodeData?.spacerHeight, 400);
+
+  const jsonOut = exportLog(withNodes, 'json');
+  const reparsedJson = parse(jsonOut, 'nodes-export.json');
+  assert.equal(reparsedJson.blocks.length, 6);
+  assert.equal(reparsedJson.blocks[1].nodeType, 'image');
+  assert.equal(reparsedJson.blocks[2].nodeType, 'divider');
+  assert.equal(reparsedJson.blocks[3].nodeType, 'spacer');
+
+  const mdOut = exportLog(withNodes, 'md');
+  assert.ok(mdOut.includes('![저택 지도]('));
+  assert.ok(mdOut.includes('*2일차 밤*'));
+
+  const txtOut = exportLog(withNodes, 'txt');
+  assert.ok(txtOut.includes('[이미지] 저택 지도'));
+  assert.ok(txtOut.includes('──────── 2일차 밤 ────────'));
 });

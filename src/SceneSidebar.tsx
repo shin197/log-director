@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Block, Scene } from './core';
 import { computeSceneRanges } from './scenes';
+import { getNodeSummaryLabel, getNodeTypeLabel, isSpecialNode } from './nodes';
 import { BookmarkRibbon } from './BookmarkRibbon';
 
 export function SceneSidebar({
@@ -169,14 +170,17 @@ export function SceneSidebar({
           const refBlock = blockMap.get(scene.messageId);
           const isCurrent = activeMessageId === scene.messageId;
           const isEditing = editingSceneId === scene.id;
-          const speakerLabel =
-            refBlock?.sourceType === 'system'
+          const isSpecial = refBlock ? isSpecialNode(refBlock) : false;
+          const speakerLabel = isSpecial && refBlock
+            ? getNodeTypeLabel(refBlock.nodeType ?? 'message')
+            : refBlock?.sourceType === 'system'
               ? 'SYSTEM'
               : refBlock?.speaker || '이름 없음';
-          const snippet = (refBlock?.text || refBlock?.diceResult || '빈 메시지').replace(
-            /\s+/g,
-            ' ',
-          );
+          const snippet = (
+            isSpecial && refBlock
+              ? getNodeSummaryLabel(refBlock)
+              : refBlock?.text || refBlock?.diceResult || '빈 메시지'
+          ).replace(/\s+/g, ' ');
 
           return (
             <div
