@@ -584,7 +584,7 @@ test('이전 null 시스템 화자는 불러올 때 키 제거', () => {
   );
 });
 
-import { mergeConsecutive, PAGE_SIZE, resolveMergeSeparator } from './logOperations.ts';
+import { splitBlock, mergeConsecutive, PAGE_SIZE, resolveMergeSeparator } from './logOperations.ts';
 test('연속 병합은 화자와 채널 경계를 지키고 첫 표정과 시각을 유지', () => {
   const p = parse(
     JSON.stringify({
@@ -2842,4 +2842,32 @@ test('저장 식별자 log-director 전환 및 구버전 log-studio 하위 호�
   assert.ok(restoredNew);
   assert.equal(restoredNew.project.format, 'log-director');
   await clearAutosave();
+});
+
+test('분할 기준별 빈 메시지 방지와 커서 위치 보존', () => {
+  const b = { id: 'a', text: '가\r\n나\r\n\r\n다', diceResult: '' };
+  assert.deepEqual(splitBlock(b, 'newline').map(x=>x.text), ['가','나','다']);
+  assert.deepEqual(splitBlock(b, 'doubleNewline').map(x=>x.text), ['가\r\n나','다']);
+  assert.deepEqual(splitBlock(b, 1).map(x=>x.text), ['가','\r\n나\r\n\r\n다']);
+  for (const i of [0,b.text.length]) assert.equal(splitBlock(b,i)[0], b);
+  assert.equal(splitBlock({...b,text:'\n가\n'},'newline').length,1);
+});
+
+test('따옴표 분할 시 중첩, 이스케이프, 축약형 및 열린 대사 처리', () => {
+  const text = '「“안녕”이라고」 "I\'m here" 『다음』 "미완성';
+  const b = {id:'a',text,diceResult:''};
+  assert.deepEqual(splitBlock(b,'quote').map(x=>x.text),['「“안녕”이라고」','"I\'m here"','『다음』','"미완성']);
+  assert.deepEqual(splitBlock({...b,text:'"a\\"b" "c"'},'quote').map(x=>x.text),['"a\\"b"','"c"']);
+});
+
+test('분할은 첫 메시지에만 원본 위치와 판정을 유지하고 시스템 화자를 만들지 않는다', () => {
+  const b = {id:'scene-start', characterId:'builtin:system', sourceType:'system', sourceIndex:2, sourceFileIndex:1, text:'가\n나', diceResult:'성공', styleIds:['style']};
+  const [first,second]=splitBlock(b,'newline');
+  assert.deepEqual(first,{...b,text:'가'});
+  assert.notEqual(second.id,b.id);
+  assert.equal(second.characterId,b.characterId);
+  assert.deepEqual(second.styleIds,b.styleIds);
+  assert.equal(second.diceResult,'');
+  for (const key of ['speaker','sourceIndex','sourceFileIndex']) assert.ok(!(key in second));
+  assert.equal(b.text,'가\n나');
 });

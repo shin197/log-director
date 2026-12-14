@@ -29,6 +29,8 @@ const CONTEXT_CONTENT: Record<
             key: '더블클릭',
             desc: '메시지 편집',
           },
+          { key: 'Ctrl+D / Ctrl+Shift+D', desc: '연속 병합 / 병합 옵션' },
+          { key: 'Alt+D / Alt+Shift+D', desc: '선택 메시지 분할 / 분할 옵션' },
           { key: '드래그 / Alt+↑↓', desc: '선택 메시지 순서 이동' },
           {
             key: 'Alt+클릭 / Ctrl+C',
@@ -101,6 +103,7 @@ const CONTEXT_CONTENT: Record<
             key: '개별 스타일 지정',
             desc: '메시지 하단 스타일 드롭다운/칩으로 개별 스타일 카드 추가 및 해제',
           },
+          { key: 'Alt+D / Alt+Shift+D', desc: '본문 커서에서 분할 / 분할 옵션' },
           { key: 'Enter / 더블클릭 / 저장', desc: '편집 내용 저장 (Shift+Enter 줄바꿈)' },
           { key: 'Esc', desc: '저장하지 않고 편집 종료' },
         ],

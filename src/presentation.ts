@@ -1,4 +1,5 @@
 export type MergeSeparatorMode = 'newline' | 'doubleNewline' | 'space';
+export type SplitMode = 'newline' | 'doubleNewline' | 'quote';
 
 export type DisplaySettings = {
   showChannel: boolean;
@@ -8,6 +9,7 @@ export type DisplaySettings = {
   virtualScroll?: boolean;
   virtualBuffer?: number;
   mergeSeparator?: MergeSeparatorMode;
+  splitMode?: SplitMode;
   mergeDifferentFaces?: boolean;
   mergeIgnoreOtherChannels?: boolean;
   autoWrapQuotes?: boolean;
@@ -25,6 +27,7 @@ export const defaultDisplay: DisplaySettings = {
   virtualScroll: true,
   virtualBuffer: 30,
   mergeSeparator: 'newline',
+  splitMode: 'newline',
   mergeDifferentFaces: false,
   mergeIgnoreOtherChannels: false,
   autoWrapQuotes: true,

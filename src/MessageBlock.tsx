@@ -66,6 +66,7 @@ export function MessageBlock({
   styleCards = [],
   dividerColor,
   toggle,
+  onSplit,
   save,
   remove,
   drop,
@@ -77,6 +78,7 @@ export function MessageBlock({
   lineNumber,
 }: {
   block: Block;
+  onSplit: (draft: Block, cursor: number, options: boolean) => void;
   searchMatch?: boolean;
   styleProps?: MessageStyleProps;
   styleCards?: StyleCard[];
@@ -145,11 +147,8 @@ export function MessageBlock({
     return () => window.removeEventListener('mousedown', handleOutside);
   }, [styleMenuOpen]);
 
-  const finish = () => {
-    if (bulkContext) {
-      bulkContext.onSave();
-      return;
-    }
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
+  const preparedDraft = () => {
     const cleanStyleIds = (draft.styleIds ?? []).filter(Boolean);
     const nextBlock: Block = {
       ...draft,
@@ -157,7 +156,22 @@ export function MessageBlock({
     };
     if (cleanStyleIds.length > 0) nextBlock.styleIds = cleanStyleIds;
     else delete nextBlock.styleIds;
-    save(nextBlock);
+    return nextBlock;
+  };
+
+  const splitDraft = (options: boolean) => {
+    const body = bodyRef.current;
+    if (!body) return;
+    const cursor = body.selectionDirection === 'backward' ? body.selectionStart : body.selectionEnd;
+    onSplit({ ...preparedDraft(), text: body.value }, cursor, options);
+  };
+
+  const finish = () => {
+    if (bulkContext) {
+      bulkContext.onSave();
+      return;
+    }
+    save(preparedDraft());
     setEditing(false);
   };
 
@@ -375,17 +389,17 @@ export function MessageBlock({
               onRequestCustomUrl={
                 !faceCharacter
                   ? () => {
-                      setOptions((prev) => {
-                        const next = !prev;
-                        if (next) {
-                          requestAnimationFrame(() => {
-                            urlInputRef.current?.focus();
-                            urlInputRef.current?.select();
-                          });
-                        }
-                        return next;
-                      });
-                    }
+                    setOptions((prev) => {
+                      const next = !prev;
+                      if (next) {
+                        requestAnimationFrame(() => {
+                          urlInputRef.current?.focus();
+                          urlInputRef.current?.select();
+                        });
+                      }
+                      return next;
+                    });
+                  }
                   : undefined
               }
               imageButton
@@ -397,7 +411,7 @@ export function MessageBlock({
               style={resolvedVisualStyle.avatarFrameStyle}
             >
               {activeBlock.iconUrl &&
-              isSafeImageUrl(resolveImageUrl(activeBlock.iconUrl, images)) ? (
+                isSafeImageUrl(resolveImageUrl(activeBlock.iconUrl, images)) ? (
                 <img
                   draggable={false}
                   src={resolveImageUrl(activeBlock.iconUrl, images)}
@@ -602,12 +616,19 @@ export function MessageBlock({
             ) : (
               <textarea
                 autoFocus
+                ref={bodyRef}
                 aria-label="메시지 본문"
                 placeholder="메시지 본문…"
                 rows={Math.max(1, Math.min(18, draft.text.split('\n').length))}
                 value={draft.text}
                 onChange={(e) => setDraft({ ...draft, text: e.target.value })}
                 onKeyDown={(e) => {
+                  if (e.altKey && !e.ctrlKey && !e.metaKey && (e.code === 'KeyD' || e.key.toLowerCase() === 'd')) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!e.repeat && !e.nativeEvent.isComposing) splitDraft(e.shiftKey);
+                    return;
+                  }
                   if (
                     handleWrapKeyDown(
                       e,
@@ -731,19 +752,19 @@ export function MessageBlock({
                   <button
                     type="button"
                     className={`compact-btn${isBulk
-                        ? styleCards.some(
-                          (c) =>
-                            getBulkStyleCheckboxState(
-                              c.id,
-                              bulkContext.targetBlocks,
-                              bulkContext.state.styleOps,
-                            ) !== 'unchecked',
-                        )
-                          ? ' is-has-styles'
-                          : ''
-                        : (draft.styleIds?.length ?? 0) > 0
-                          ? ' is-has-styles'
-                          : ''
+                      ? styleCards.some(
+                        (c) =>
+                          getBulkStyleCheckboxState(
+                            c.id,
+                            bulkContext.targetBlocks,
+                            bulkContext.state.styleOps,
+                          ) !== 'unchecked',
+                      )
+                        ? ' is-has-styles'
+                        : ''
+                      : (draft.styleIds?.length ?? 0) > 0
+                        ? ' is-has-styles'
+                        : ''
                       }`}
                     aria-expanded={styleMenuOpen}
                     aria-haspopup="dialog"
@@ -863,6 +884,9 @@ export function MessageBlock({
                   )}
                 </div>
               </div>
+              {!bulkContext && <>
+                <button type="button" title="커서에서 분할 (Alt+D)" onClick={() => splitDraft(false)}>분할</button>
+              </>}
               <button type="button" className="danger ghost" onClick={removeAction}>
                 {bulkContext ? `일괄 삭제 (${bulkContext.count})` : '삭제'}
               </button>

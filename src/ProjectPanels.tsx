@@ -1,3 +1,4 @@
+import { MergeField, SplitField } from './OperationDialog';
 import { useMemo, useRef, useState } from 'react';
 import type { Project } from './core';
 import {
@@ -11,7 +12,7 @@ import {
 import {
   defaultDisplay,
   displayTime,
-  type MergeSeparatorMode,
+
 } from './presentation';
 import { removeQuickCharacterSlot, resolveQuickSlotForComposer } from './quickSlots';
 import { exportStylesConfig, parseStylesConfig } from './styles';
@@ -337,19 +338,8 @@ export function SettingsPanel({
       <section className="settings-card">
         <h2>편집 동작 및 데이터 관리</h2>
         <div className="settings-compact-grid">
-          <label className="stack-field">
-            <span>연속 병합 시 줄바꿈</span>
-            <select
-              value={settings.mergeSeparator ?? 'newline'}
-              onChange={(e) =>
-                update({ mergeSeparator: e.target.value as MergeSeparatorMode })
-              }
-            >
-              <option value="newline">한 줄 바꿈 (\n · 기본)</option>
-              <option value="doubleNewline">빈 줄 포함 (\n\n)</option>
-              <option value="space">공백 한 칸</option>
-            </select>
-          </label>
+          <MergeField value={settings.mergeSeparator} change={mergeSeparator => update({mergeSeparator})} />
+          <SplitField value={settings.splitMode} change={splitMode => { if(splitMode !== 'cursor') update({splitMode}) }} />
 
           <label className="stack-field">
             <span>최대 뒤로가기 단계 수</span>

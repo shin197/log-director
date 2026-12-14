@@ -4,7 +4,8 @@ import {
   type NavigationKey,
 } from './keyboardNavigation';
 import { Composer, type EyedropPayload } from './Composer';
-import { mergeConsecutive, resolveMergeSeparator } from './logOperations';
+import { OperationDialog, type Operation } from './OperationDialog';
+import { splitBlock, mergeConsecutive, resolveMergeSeparator } from './logOperations';
 import { useVirtualScroll } from './useVirtualScroll';
 import { ToastHost, notifyError, AppErrorBoundary } from './Toast';
 import { CharacterPanel, SettingsPanel } from './ProjectPanels';
@@ -107,6 +108,7 @@ function App() {
     setSelectedRaw(value);
   };
 
+  const [operation, setOperation] = useState<Operation | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingSceneId, setEditingSceneId] = useState<string | null>(null);
   const [bulkEdit, setBulkEdit] = useState<BulkEditState | null>(null);
@@ -322,6 +324,44 @@ function App() {
       searchInput.current?.focus();
       searchInput.current?.select();
     }
+  }
+
+  function runOperation(op: Operation, settings = p.display ?? defaultDisplay, cursor?: number) {
+    if (op.kind === 'merge') {
+      const blocks = mergeConsecutive(p.blocks, selected,
+        resolveMergeSeparator(settings.mergeSeparator),
+        settings.mergeDifferentFaces, settings.mergeIgnoreOtherChannels);
+      const count = p.blocks.length - blocks.length;
+      if (!count) return setNotice('선택한 메시지 중 병합할 연속 메시지가 없습니다.');
+      commit({ ...p, blocks });
+      setSelected(new Set());
+      setNotice(count + '개 블록을 병합했습니다.');
+      return;
+    }
+
+    const ids = new Set<string>();
+    const blocks = p.blocks.flatMap(block => {
+      if (op.draft ? block.id !== op.draft.id : !selected.has(block.id)) return [block];
+      const parts = splitBlock(op.draft ?? block, cursor ?? settings.splitMode ?? 'newline');
+      for (const part of parts) ids.add(part.id);
+      return parts;
+    });
+    if (blocks.length === p.blocks.length) {
+      setNotice(cursor === undefined ? '분할 기준에 맞는 메시지가 없습니다.' : '본문 중간에 커서를 놓아 주세요.');
+      return;
+    }
+    commit({ ...p, blocks });
+    setEditingId(null);
+    setSelected(ids);
+    setNotice('분할로 메시지 ' + (blocks.length - p.blocks.length) + '개를 추가했습니다.');
+  }
+
+  function requestOperation(op: Operation, options: boolean) {
+    if (cutIds || bulkEdit) return;
+    if (op.kind === 'merge' && selected.size < 2) return setNotice('병합할 메시지를 두 개 이상 선택하세요.');
+    if (op.kind === 'split' && !op.draft && !selected.size) return setNotice('분할할 메시지를 선택하세요.');
+    if (options) setOperation(op);
+    else runOperation(op, p.display ?? defaultDisplay, op.kind === 'split' ? op.cursor : undefined);
   }
 
   function jumpToMessage(id: string) {
@@ -673,6 +713,11 @@ function App() {
         e.isComposing
       )
         return;
+      if (!e.metaKey && e.ctrlKey !== e.altKey && (e.code === 'KeyD' || e.key.toLowerCase() === 'd')) {
+        e.preventDefault();
+        if (!e.repeat && !helpOpen) requestOperation(e.ctrlKey ? { kind: 'merge' } : { kind: 'split' }, e.shiftKey);
+        return;
+      }
       if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey && !cutIds) {
         e.preventDefault();
         setComposerFocusRequest((n) => n + 1);
@@ -874,6 +919,8 @@ function App() {
     p.blocks,
     p.characters,
     p.quickSlots,
+    p,
+    helpOpen,
   ]);
 
   useEffect(() => {
@@ -1145,6 +1192,8 @@ function App() {
           onCancel={handleCancelRestore}
         />
       )}
+      {operation && <OperationDialog operation={operation} defaults={p.display ?? defaultDisplay}
+        close={() => setOperation(null)} apply={runOperation} />}
       {exportOpen && <ExportDialog project={p} onClose={() => setExportOpen(false)} />}
       {importOpen && (
         <ImportDialog
@@ -1295,33 +1344,14 @@ function App() {
                   >
                     편집
                   </button>
-                  <button
-                    type="button"
-                    className="compact-btn"
-                    title="선택한 메시지 중 캐릭터·채널·유형이 같은 연속 메시지 병합"
-                    onClick={() => {
-                      const blocks = mergeConsecutive(
-                        p.blocks,
-                        selected,
-                        resolveMergeSeparator(p.display?.mergeSeparator),
-                        p.display?.mergeDifferentFaces ?? false,
-                        p.display?.mergeIgnoreOtherChannels ?? false,
-                      );
-                      const mergedCount = p.blocks.length - blocks.length;
-                      if (!mergedCount) {
-                        setNotice('선택한 메시지 중 병합할 연속 메시지가 없습니다.');
-                        return;
-                      }
-                      commit({ ...p, blocks });
-                      setSelected(new Set());
-                      setEditingId(null);
-                      setNotice(`${mergedCount}개 블록을 병합했습니다.`);
-                    }}
-                  >
-                    연속 병합
-                  </button>
+                  {!bulkEdit && !editingId && <>
+                    <button type="button" className="compact-btn" title="연속 병합 (Ctrl+D)" onClick={() => requestOperation({ kind: 'merge' }, false)}>연속 병합</button>
+                  </>}
                 </>
               )}
+              {selectedCount > 0 && !bulkEdit && !editingId && !cutIds && <>
+                <button type="button" className="compact-btn" title="분할 (Alt+D)" onClick={() => requestOperation({ kind: 'split' }, false)}>분할</button>
+              </>}
 
               {/* 치환: 메시지 선택 시 나타남 */}
               {(selectedCount > 0 || !!bulkEdit) && !cutIds && (
@@ -1717,6 +1747,7 @@ function App() {
                             setSelectedRaw(next.selected);
                             if (cutIds) setPasteTarget({ id: b.id, after: true });
                           }}
+                          onSplit={(draft, cursor, options) => requestOperation({ kind: 'split', draft, cursor }, options)}
                           save={(next) => edit(b.id, next)}
                           remove={() => {
                             commit({

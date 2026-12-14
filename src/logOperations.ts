@@ -1,7 +1,68 @@
 import type { Block } from './core.ts';
-import type { MergeSeparatorMode } from './presentation.ts';
+import type { MergeSeparatorMode, SplitMode } from './presentation.ts';
 
 export const PAGE_SIZE = 1000;
+
+function splitQuotes(text: string): string[] {
+  const pairs: Record<string, string> = {
+    '"': '"',
+    "'": "'",
+    '“': '”',
+    '‘': '’',
+    '「': '」',
+    '『': '』',
+  };
+  const stack: string[] = [];
+  const parts: string[] = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '\\') {
+      i++;
+      continue;
+    }
+    if (
+      (c === "'" || c === '’') &&
+      /[a-z]/i.test(text[i - 1] ?? '') &&
+      /[a-z]/i.test(text[i + 1] ?? '')
+    )
+      continue;
+    if (stack.at(-1) === c) {
+      stack.pop();
+      if (!stack.length) {
+        parts.push(text.slice(start, i + 1).trim());
+        start = i + 1;
+      }
+    } else if (pairs[c]) stack.push(pairs[c]);
+  }
+  parts.push(text.slice(start).trim());
+  return parts.filter(Boolean);
+}
+
+export function splitBlock(block: Block, mode: SplitMode | number): Block[] {
+  const { text } = block;
+  let parts: string[];
+  if (typeof mode === 'number') {
+    if (mode <= 0 || mode >= text.length || /[\uD800-\uDBFF]/.test(text[mode - 1]))
+      return [block];
+    parts = [text.slice(0, mode), text.slice(mode)];
+    if (parts.some((part) => !part.trim())) return [block];
+  } else if (mode === 'quote') {
+    parts = splitQuotes(text);
+  } else {
+    parts = text
+      .split(mode === 'doubleNewline' ? /\r?\n[ \t]*\r?\n/ : /\r?\n/)
+      .filter((part) => part.trim());
+  }
+  if (parts.length < 2) return [block];
+  return parts.map((part, index) => {
+    if (!index) return { ...block, text: part };
+    const next = { ...block, id: crypto.randomUUID(), text: part, diceResult: '' };
+    delete next.sourceIndex;
+    delete next.sourceFileIndex;
+    return next;
+  });
+}
 
 export function resolveMergeSeparator(mode?: MergeSeparatorMode): string {
   if (mode === 'doubleNewline') return '\n\n';
