@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import type {
   Block,
   Character,
-  DividerNodeStyle,
   ImageNodeSize,
   NodeType,
   QuickCharacterSlot,
@@ -20,16 +19,11 @@ import { resolveImageUrl } from './imagePool';
 import { useImagePool } from './ImagePoolContext';
 import { getQuickSlotNumber } from './quickSlots';
 import { isSafeImageUrl } from './importFormats';
+import { DividerFields, type DividerFieldValues } from './DividerFields';
 import {
-  clampSpacerHeight,
   createNodeBlock,
-  DEFAULT_SPACER_HEIGHT,
-  DIVIDER_STYLE_OPTIONS,
   IMAGE_SIZE_OPTIONS,
-  MAX_SPACER_HEIGHT,
-  MIN_SPACER_HEIGHT,
   NODE_TYPES,
-  SPACER_HEIGHT_PRESETS,
 } from './nodes';
 
 export type EyedropPayload = {
@@ -78,16 +72,19 @@ export function Composer({
   const [imgNodeCaption, setImgNodeCaption] = useState('');
   const [imgNodeSize, setImgNodeSize] = useState<ImageNodeSize>('medium');
 
-  const [dividerStyle, setDividerStyle] = useState<DividerNodeStyle>('solid');
-  const [dividerColor, setDividerColor] = useState('');
-  const [dividerLabel, setDividerLabel] = useState('');
-
-  const [spacerHeight, setSpacerHeight] = useState<number>(DEFAULT_SPACER_HEIGHT);
+  const [dividerFields, setDividerFields] = useState<DividerFieldValues>({
+    dividerStyle: 'solid',
+    dividerColor: '',
+    dividerPosition: undefined,
+    spacerHeight: 0,
+    spacerUnit: 'px',
+    text: '',
+  });
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
   const imageNodeUrlRef = useRef<HTMLInputElement>(null);
-  const dividerLabelRef = useRef<HTMLInputElement>(null);
+  const dividerLabelRef = useRef<HTMLTextAreaElement>(null);
   const images = useImagePool();
 
   useEffect(() => {
@@ -175,31 +172,25 @@ export function Composer({
     setImgNodeCaption('');
   }
 
+  const canSubmitDivider =
+    dividerFields.dividerStyle !== 'none' ||
+    Boolean(dividerFields.text.trim()) ||
+    dividerFields.spacerHeight > 0;
+
   function submitDividerNode() {
-    if (disabled) return;
+    if (disabled || !canSubmitDivider) return;
     send(
       createNodeBlock('divider', {
         channel,
-        text: dividerLabel,
+        text: dividerFields.text,
         nodeData: {
-          dividerStyle,
-          ...(dividerColor ? { dividerColor } : {}),
+          dividerStyle: dividerFields.dividerStyle,
+          spacerHeight: dividerFields.spacerHeight,
+          spacerUnit: dividerFields.spacerUnit,
         },
       }),
     );
-    setDividerLabel('');
-  }
-
-  function submitSpacerNode() {
-    if (disabled) return;
-    send(
-      createNodeBlock('spacer', {
-        channel,
-        nodeData: {
-          spacerHeight: clampSpacerHeight(spacerHeight),
-        },
-      }),
-    );
+    setDividerFields((prev) => ({ ...prev, text: '' }));
   }
 
   if (collapsed) {
@@ -230,20 +221,20 @@ export function Composer({
           (name.trim() ? matches[0] : undefined);
         const slot: QuickCharacterSlot = c
           ? {
-              speaker: c.name,
-              characterId: c.id,
-              iconUrl:
-                c.id === SYSTEM_CHARACTER_ID
-                  ? ''
-                  : icon || c.iconUrl || c.faces[0]?.iconUrl || '',
-              color: c.id === SYSTEM_CHARACTER_ID ? undefined : c.color || undefined,
-            }
+            speaker: c.name,
+            characterId: c.id,
+            iconUrl:
+              c.id === SYSTEM_CHARACTER_ID
+                ? ''
+                : icon || c.iconUrl || c.faces[0]?.iconUrl || '',
+            color: c.id === SYSTEM_CHARACTER_ID ? undefined : c.color || undefined,
+          }
           : {
-              speaker: name.trim(),
-              characterId: null,
-              iconUrl: icon,
-              color: color || undefined,
-            };
+            speaker: name.trim(),
+            characterId: null,
+            iconUrl: icon,
+            color: color || undefined,
+          };
         onSaveQuickSlot(slotNum, slot);
       }
     }
@@ -306,17 +297,17 @@ export function Composer({
                       onRequestCustomUrl={
                         !character
                           ? () => {
-                              setUrlOpen((prev) => {
-                                const next = !prev;
-                                if (next) {
-                                  requestAnimationFrame(() => {
-                                    urlInputRef.current?.focus();
-                                    urlInputRef.current?.select();
-                                  });
-                                }
-                                return next;
-                              });
-                            }
+                            setUrlOpen((prev) => {
+                              const next = !prev;
+                              if (next) {
+                                requestAnimationFrame(() => {
+                                  urlInputRef.current?.focus();
+                                  urlInputRef.current?.select();
+                                });
+                              }
+                              return next;
+                            });
+                          }
                           : undefined
                       }
                       disabled={disabled}
@@ -346,7 +337,7 @@ export function Composer({
                           setOpen(true);
                           setIndex(
                             (selected + (e.key === 'ArrowDown' ? 1 : matches.length - 1)) %
-                              Math.max(1, matches.length),
+                            Math.max(1, matches.length),
                           );
                         }
                         if (e.key === 'Enter' && open && matches.length) {
@@ -412,7 +403,7 @@ export function Composer({
                       ? '편집 또는 오려붙이기 완료 후 메시지를 작성할 수 있습니다.'
                       : '메시지 작성 (Enter 전송 · Shift+Enter 줄바꿈)'
                   }
-                  rows={2}
+                  rows={Math.max(2, Math.min(5, text.split('\n').length))}
                   value={text}
                   onChange={(e) => setText(e.target.value)}
                   onKeyDown={(e) => {
@@ -479,16 +470,22 @@ export function Composer({
                   compact
                 />
               </div>
-              <div className="composer-node-row">
-                <input
+              <div className="composer-node-row composer-node-bottom">
+                <textarea
                   className="composer-node-caption-input"
                   aria-label="이미지 설명(캡션)"
                   disabled={disabled}
-                  placeholder="이미지 설명/캡션 (선택 · Enter로 바로 추가)"
+                  rows={Math.max(2, Math.min(5, imgNodeCaption.split('\n').length))}
+                  placeholder="이미지 설명/캡션 (선택 · Enter 삽입 · Shift+Enter 줄바꿈)"
                   value={imgNodeCaption}
                   onChange={(e) => setImgNodeCaption(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    if (
+                      handleWrapKeyDown(e, imgNodeCaption, setImgNodeCaption, autoWrapQuotes)
+                    ) {
+                      return;
+                    }
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                       e.preventDefault();
                       submitImageNode();
                     }
@@ -507,131 +504,31 @@ export function Composer({
           )}
 
           {activeTab === 'divider' && (
-            <div className="composer-node-form">
-              <div className="composer-node-row">
-                <select
-                  className="composer-node-select"
-                  aria-label="구분선 스타일"
-                  disabled={disabled}
-                  value={dividerStyle}
-                  onChange={(e) => setDividerStyle(e.target.value as DividerNodeStyle)}
-                >
-                  {DIVIDER_STYLE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-                <div className="composer-divider-color-wrap">
-                  <ColorInput
-                    className="composer-color-group"
-                    title="구분선 색상 (비워두면 기본 색상 사용)"
-                    value={dividerColor}
-                    onChange={setDividerColor}
-                  />
-                  {dividerColor && (
-                    <button
-                      type="button"
-                      className="ghost compact-btn"
-                      title="기본 색상으로 되돌리기"
-                      onClick={() => setDividerColor('')}
-                    >
-                      기본
-                    </button>
-                  )}
-                </div>
+            <DividerFields
+              values={dividerFields}
+              disabled={disabled}
+              labelInputRef={dividerLabelRef}
+              onChange={setDividerFields}
+              onSubmit={submitDividerNode}
+              trailingRow1={
                 <ChannelPicker
                   value={channel}
                   channels={channels}
                   onChange={setChannel}
                   compact
                 />
-              </div>
-              <div className="composer-node-row">
-                <input
-                  ref={dividerLabelRef}
-                  className="composer-node-caption-input"
-                  aria-label="구분선 문구"
-                  disabled={disabled}
-                  placeholder="가운데 표시할 문구 (선택, 예: 2일차 밤 · 지하실)"
-                  value={dividerLabel}
-                  onChange={(e) => setDividerLabel(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                      e.preventDefault();
-                      submitDividerNode();
-                    }
-                  }}
-                />
+              }
+              trailingRow2={
                 <button
                   type="button"
                   className="primary composer-node-submit-btn"
-                  disabled={disabled}
+                  disabled={disabled || !canSubmitDivider}
                   onClick={submitDividerNode}
                 >
                   삽입
                 </button>
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'spacer' && (
-            <div className="composer-node-form">
-              <div className="composer-node-row composer-spacer-row">
-                <span className="composer-node-field-label">여백 높이</span>
-                <div className="composer-spacer-presets" role="group" aria-label="여백 프리셋">
-                  {SPACER_HEIGHT_PRESETS.map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      className={`compact-btn${spacerHeight === preset ? ' is-selected' : ''}`}
-                      disabled={disabled}
-                      onClick={() => setSpacerHeight(preset)}
-                    >
-                      {preset}px
-                    </button>
-                  ))}
-                </div>
-                <label className="composer-spacer-custom">
-                  <input
-                    type="number"
-                    min={MIN_SPACER_HEIGHT}
-                    max={MAX_SPACER_HEIGHT}
-                    step={4}
-                    aria-label="여백 높이 (px)"
-                    disabled={disabled}
-                    value={spacerHeight}
-                    onChange={(e) => setSpacerHeight(clampSpacerHeight(e.target.value))}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                        e.preventDefault();
-                        submitSpacerNode();
-                      }
-                    }}
-                  />
-                  <span>px</span>
-                </label>
-                <ChannelPicker
-                  value={channel}
-                  channels={channels}
-                  onChange={setChannel}
-                  compact
-                />
-              </div>
-              <div className="composer-node-row">
-                <div className="composer-spacer-preview" aria-hidden="true">
-                  <span>↕ 여백 {spacerHeight}px</span>
-                </div>
-                <button
-                  type="button"
-                  className="primary composer-node-submit-btn"
-                  disabled={disabled}
-                  onClick={submitSpacerNode}
-                >
-                  삽입
-                </button>
-              </div>
-            </div>
+              }
+            />
           )}
         </div>
       </div>

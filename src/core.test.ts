@@ -1,7 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse, replaceBlocks } from './core.ts';
-import { createNodeBlock, getNodeSummaryLabel, isSpecialNode } from './nodes.ts';
+import {
+  clearDividerCustomOverride,
+  createNodeBlock,
+  enableDividerCustomOverride,
+  getNodeSummaryLabel,
+  hasDividerCustomOverride,
+  isSpecialNode,
+} from './nodes.ts';
 import {
   addFilterToStyleCard,
   buildMessageStyleObjects,
@@ -2964,7 +2971,7 @@ test('HTML 내보내기 장면 목차(includeSceneToc) 및 마커별 이전/다�
   assert.ok(!filteredHtml.includes('3장 여담'));
 });
 
-test('특수 노드(이미지·구분선·여백): 생성, 이미지 풀 연동, 병합 방지, 검색, 4종 내보내기 및 왕복', () => {
+test('특수 노드(이미지·구분선 통합): 없음/여백 vh(%)/위치/전역 색상, 풀 연동, 병합 방지, 검색, 왕복', () => {
   const dataUri =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
   const extImgUrl = 'https://example.com/scene-handout.png';
@@ -2993,24 +3000,83 @@ test('특수 노드(이미지·구분선·여백): 생성, 이미지 풀 연동,
   const divNode = createNodeBlock('divider', {
     channel: '메인',
     text: '2일차 밤',
-    nodeData: { dividerStyle: 'ornament', dividerColor: '#AABBCC' },
+    nodeData: {
+      dividerStyle: 'ornament',
+      dividerColor: '#AABBCC',
+      dividerPosition: 'top',
+      spacerHeight: 25,
+      spacerUnit: 'vh',
+    },
   });
-  const spacerNode = createNodeBlock('spacer', {
+  // 구분선 없음 + 문구만 + 전역 색상 따름 + 하단 배치 + vh 상한(100) 클램프
+  const noneTextDivider = createNodeBlock('divider', {
     channel: '메인',
-    nodeData: { spacerHeight: 999 }, // 400px 상한 클램프 검증
+    text: '잠시 후\n둘째 줄',
+    nodeData: {
+      dividerStyle: 'none',
+      dividerPosition: 'bottom',
+      spacerHeight: 150,
+      spacerUnit: 'vh',
+    },
+  });
+  // 구분선 없음 + 문구 없음 (순수 여백)
+  const pureSpacerDivider = createNodeBlock('divider', {
+    channel: '메인',
+    text: '',
+    nodeData: {
+      dividerStyle: 'none',
+      dividerPosition: 'middle',
+      spacerHeight: 999, // px 상한 400 클램프
+      spacerUnit: 'px',
+    },
+  });
+  // 전역 구분선 노드 색상/위치 기본값 따르는 실선 구분선
+  const globalColorDivider = createNodeBlock('divider', {
+    channel: '메인',
+    text: '',
+    nodeData: { dividerStyle: 'solid', spacerHeight: 40, spacerUnit: 'px' },
+  });
+  const quoteDivider = createNodeBlock('divider', {
+    channel: '메인',
+    text: '인용 첫 줄\n둘째 줄',
+    nodeData: { dividerStyle: 'quote' },
+  });
+  const bracketDivider = createNodeBlock('divider', {
+    channel: '메인',
+    text: '괄호 첫 줄\n둘째 줄',
+    nodeData: { dividerStyle: 'bracket' },
   });
 
   assert.equal(isSpecialNode(imgNode), true);
   assert.equal(isSpecialNode(base.blocks[0]), false);
-  assert.equal(spacerNode.nodeData?.spacerHeight, 400);
+  assert.equal(globalColorDivider.nodeData?.dividerPosition, undefined); // 미지정 시 전역 따름
+  assert.equal(noneTextDivider.nodeData?.spacerHeight, 100);
+  assert.equal(pureSpacerDivider.nodeData?.spacerHeight, 400);
   assert.equal(getNodeSummaryLabel(imgNode), '[이미지] 저택 지도');
-  assert.equal(getNodeSummaryLabel(divNode), '[구분선] 2일차 밤');
-  assert.equal(getNodeSummaryLabel(spacerNode), '[여백 400px]');
+  assert.equal(getNodeSummaryLabel(divNode), '[구분선] 2일차 밤 (여백 25%)');
+  assert.equal(getNodeSummaryLabel(pureSpacerDivider), '[구분선 · 여백 400px]');
+
+  const customStyles = defaultProjectStyles();
+  customStyles.global.dividerColor = '#222222';
+  customStyles.global.dividerNodeColor = '#55AAFF';
+  customStyles.global.dividerNodePosition = 'bottom';
 
   // 1) 이미지 풀 인터닝 및 미사용 정리 시 image 노드 이미지 보존
   const withNodes = normalizeProjectImagePool({
     ...base,
-    blocks: [base.blocks[0], imgNode, divNode, spacerNode, extImgNode, base.blocks[1]],
+    styles: customStyles,
+    blocks: [
+      base.blocks[0],
+      imgNode,
+      divNode,
+      noneTextDivider,
+      pureSpacerDivider,
+      globalColorDivider,
+      quoteDivider,
+      bracketDivider,
+      extImgNode,
+      base.blocks[1],
+    ],
   });
   const internedImgBlock = withNodes.blocks[1];
   assert.ok(internedImgBlock.nodeData?.imageUrl?.startsWith('img:'));
@@ -3020,68 +3086,145 @@ test('특수 노드(이미지·구분선·여백): 생성, 이미지 풀 연동,
   const urls = collectExternalImageUrls(withNodes);
   assert.equal(urls.has(extImgUrl), true);
   const embedded = embedExternalImagesInProject(withNodes, { [extImgUrl]: dataUri });
-  assert.ok(embedded.blocks[4].nodeData?.imageUrl?.startsWith('img:'));
+  assert.ok(embedded.blocks[8].nodeData?.imageUrl?.startsWith('img:'));
 
   // 2) 연속 병합(mergeConsecutive)은 특수 노드끼리 또는 대사-특수노드 간 병합하지 않음
   const merged = mergeConsecutive(withNodes.blocks);
-  assert.equal(merged.length, 6);
+  assert.equal(merged.length, 10);
 
   // 3) 검색 필터(is:node, is:image, is:divider, is:spacer, is:normal, from:)
   const predNode = compileQuery('is:node', withNodes.characters, [], withNodes.blocks);
-  assert.equal(withNodes.blocks.filter(predNode).length, 4);
+  assert.equal(withNodes.blocks.filter(predNode).length, 8);
   const predImg = compileQuery('is:image', withNodes.characters, [], withNodes.blocks);
   assert.equal(withNodes.blocks.filter(predImg).length, 2);
   const predDiv = compileQuery('is:divider', withNodes.characters, [], withNodes.blocks);
-  assert.equal(withNodes.blocks.filter(predDiv).length, 1);
+  assert.equal(withNodes.blocks.filter(predDiv).length, 6);
   const predSpacer = compileQuery('is:spacer', withNodes.characters, [], withNodes.blocks);
-  assert.equal(withNodes.blocks.filter(predSpacer).length, 1);
+  assert.equal(withNodes.blocks.filter(predSpacer).length, 2);
   const predNormal = compileQuery('is:normal', withNodes.characters, [], withNodes.blocks);
   assert.equal(withNodes.blocks.filter(predNormal).length, 2);
   const predFromA = compileQuery('from:A', withNodes.characters, [], withNodes.blocks);
   assert.equal(withNodes.blocks.filter(predFromA).length, 2);
 
-  // 4) project.json 왕복 저장 보존
+  // 4) project.json 왕복 저장 보존 (전역 dividerNodeColor + dividerNodePosition 포함)
   const roundtripProj = parse(JSON.stringify(withNodes), 'nodes.project.json');
-  assert.equal(roundtripProj.blocks.length, 6);
-  assert.equal(roundtripProj.blocks[1].nodeType, 'image');
-  assert.equal(roundtripProj.blocks[1].nodeData?.imageSize, 'large');
+  assert.equal(roundtripProj.styles?.global.dividerNodeColor, '#55AAFF');
+  assert.equal(roundtripProj.styles?.global.dividerNodePosition, 'bottom');
+  assert.equal(roundtripProj.blocks.length, 10);
   assert.equal(roundtripProj.blocks[2].nodeType, 'divider');
   assert.equal(roundtripProj.blocks[2].nodeData?.dividerStyle, 'ornament');
   assert.equal(roundtripProj.blocks[2].nodeData?.dividerColor, '#AABBCC');
-  assert.equal(roundtripProj.blocks[3].nodeType, 'spacer');
-  assert.equal(roundtripProj.blocks[3].nodeData?.spacerHeight, 400);
+  assert.equal(roundtripProj.blocks[2].nodeData?.dividerPosition, 'top');
+  assert.equal(roundtripProj.blocks[2].nodeData?.spacerHeight, 25);
+  assert.equal(roundtripProj.blocks[2].nodeData?.spacerUnit, 'vh');
+  assert.equal(roundtripProj.blocks[3].nodeData?.dividerStyle, 'none');
+  assert.equal(roundtripProj.blocks[3].nodeData?.dividerPosition, 'bottom');
+  assert.equal(roundtripProj.blocks[5].nodeData?.dividerPosition, undefined);
+  assert.equal(roundtripProj.blocks[6].nodeData?.dividerStyle, 'quote');
+  assert.equal(roundtripProj.blocks[7].nodeData?.dividerStyle, 'bracket');
+
+  // 구버전 nodeType:'spacer' 프로젝트도 divider(style:'none')로 자동 마이그레이션
+  const legacySpacerProj = parse(
+    JSON.stringify({
+      ...base,
+      blocks: [
+        {
+          id: 'legacy-sp',
+          speaker: '',
+          text: '',
+          diceResult: '',
+          nodeType: 'spacer',
+          nodeData: { spacerHeight: 64 },
+        },
+      ],
+    }),
+    'legacy-spacer.project.json',
+  );
+  assert.equal(legacySpacerProj.blocks[0].nodeType, 'divider');
+  assert.equal(legacySpacerProj.blocks[0].nodeData?.dividerStyle, 'none');
+  assert.equal(legacySpacerProj.blocks[0].nodeData?.spacerHeight, 64);
+  assert.equal(legacySpacerProj.blocks[0].nodeData?.spacerUnit, 'px');
 
   // 5) HTML / JSON 내보내기 및 재불러오기 왕복
   const htmlOut = exportLog(withNodes, 'html');
   assert.ok(htmlOut.includes('data-node-type="image"'));
   assert.ok(htmlOut.includes('data-node-type="divider"'));
-  assert.ok(htmlOut.includes('data-node-type="spacer"'));
-  assert.ok(htmlOut.includes('✦ 2일차 밤 ✦'));
-  assert.ok(htmlOut.includes('style="height:400px"'));
+  // 장식(ornament) ✦ 심볼이 라벨 바깥 중앙 정렬 요소로 분리됨
+  assert.ok(htmlOut.includes('class="node-divider-ornament"'));
+  assert.ok(htmlOut.includes('min-height:25vh;justify-content:flex-start'));
+  assert.ok(htmlOut.includes('min-height:100vh;justify-content:flex-end'));
+  assert.ok(htmlOut.includes('min-height:400px;justify-content:center'));
+  // 위치 미지정 구분선 노드는 전역 dividerNodePosition('bottom')을 따라 flex-end 사용
+  assert.ok(htmlOut.includes('min-height:40px;justify-content:flex-end'));
+  // dividerStyle: 'none' 블록은 선(<span class="node-divider-line">)을 만들지 않음
+  assert.ok(htmlOut.includes('<div class="node-divider-inner style-none"><span class="node-divider-label">잠시 후\n둘째 줄</span></div>'));
+  // quote / bracket 스타일 확인
+  assert.ok(htmlOut.includes('<div class="node-divider-inner style-quote">'));
+  assert.ok(htmlOut.includes('<div class="node-divider-inner style-bracket">'));
+  // 개별 색상 미지정 구분선은 전역 dividerNodeColor(#55AAFF) 사용
+  assert.ok(htmlOut.includes('border-top:1px solid #55AAFF'));
 
   const reparsedHtml = parse(htmlOut, 'nodes.html');
-  assert.equal(reparsedHtml.blocks.length, 6);
+  assert.equal(reparsedHtml.blocks.length, 10);
   assert.equal(reparsedHtml.blocks[1].nodeType, 'image');
-  assert.equal(reparsedHtml.blocks[1].text, '저택 지도');
-  assert.equal(reparsedHtml.blocks[1].nodeData?.imageSize, 'large');
   assert.equal(reparsedHtml.blocks[2].nodeType, 'divider');
   assert.equal(reparsedHtml.blocks[2].text, '2일차 밤');
   assert.equal(reparsedHtml.blocks[2].nodeData?.dividerStyle, 'ornament');
-  assert.equal(reparsedHtml.blocks[3].nodeType, 'spacer');
-  assert.equal(reparsedHtml.blocks[3].nodeData?.spacerHeight, 400);
+  assert.equal(reparsedHtml.blocks[2].nodeData?.dividerPosition, 'top');
+  assert.equal(reparsedHtml.blocks[2].nodeData?.spacerHeight, 25);
+  assert.equal(reparsedHtml.blocks[2].nodeData?.spacerUnit, 'vh');
+  assert.equal(reparsedHtml.blocks[3].nodeData?.dividerStyle, 'none');
+  assert.equal(reparsedHtml.blocks[3].text, '잠시 후\n둘째 줄');
+  assert.equal(reparsedHtml.blocks[3].nodeData?.dividerPosition, 'bottom');
+  assert.equal(reparsedHtml.blocks[4].nodeData?.dividerStyle, 'none');
+  assert.equal(reparsedHtml.blocks[4].nodeData?.spacerHeight, 400);
+  assert.equal(reparsedHtml.blocks[5].nodeData?.dividerPosition, undefined);
+  assert.equal(reparsedHtml.blocks[6].nodeData?.dividerStyle, 'quote');
+  assert.equal(reparsedHtml.blocks[6].text, '인용 첫 줄\n둘째 줄');
+  assert.equal(reparsedHtml.blocks[7].nodeData?.dividerStyle, 'bracket');
+  assert.equal(reparsedHtml.blocks[7].text, '괄호 첫 줄\n둘째 줄');
 
   const jsonOut = exportLog(withNodes, 'json');
   const reparsedJson = parse(jsonOut, 'nodes-export.json');
-  assert.equal(reparsedJson.blocks.length, 6);
-  assert.equal(reparsedJson.blocks[1].nodeType, 'image');
+  assert.equal(reparsedJson.blocks.length, 10);
   assert.equal(reparsedJson.blocks[2].nodeType, 'divider');
-  assert.equal(reparsedJson.blocks[3].nodeType, 'spacer');
+  assert.equal(reparsedJson.blocks[2].nodeData?.dividerPosition, 'top');
+  assert.equal(reparsedJson.blocks[2].nodeData?.spacerUnit, 'vh');
+  assert.equal(reparsedJson.blocks[4].nodeType, 'divider');
+  assert.equal(reparsedJson.blocks[4].nodeData?.dividerStyle, 'none');
+  assert.equal(reparsedJson.blocks[6].nodeData?.dividerStyle, 'quote');
+  assert.equal(reparsedJson.blocks[7].nodeData?.dividerStyle, 'bracket');
 
   const mdOut = exportLog(withNodes, 'md');
   assert.ok(mdOut.includes('![저택 지도]('));
   assert.ok(mdOut.includes('*2일차 밤*'));
+  assert.ok(mdOut.includes('*잠시 후\n둘째 줄*'));
+  assert.ok(mdOut.includes('> 인용 첫 줄\n> 둘째 줄'));
+  assert.ok(mdOut.includes('[ 괄호 첫 줄\n둘째 줄 ]'));
 
   const txtOut = exportLog(withNodes, 'txt');
   assert.ok(txtOut.includes('[이미지] 저택 지도'));
   assert.ok(txtOut.includes('──────── 2일차 밤 ────────'));
+  assert.ok(txtOut.includes('잠시 후'));
+  assert.ok(txtOut.includes('“인용 첫 줄\n둘째 줄”'));
+  assert.ok(txtOut.includes('[ 괄호 첫 줄\n둘째 줄 ]'));
+
+  // 6) 구분선 사용자 지정(예외) 전환 및 기본값 복귀
+  assert.equal(hasDividerCustomOverride(globalColorDivider.nodeData), false);
+  assert.equal(hasDividerCustomOverride(divNode.nodeData), true);
+
+  const customized = enableDividerCustomOverride(globalColorDivider.nodeData, {
+    color: '#55AAFF',
+    position: 'bottom',
+  });
+  assert.equal(hasDividerCustomOverride(customized), true);
+  assert.equal(customized.dividerColor, '#55AAFF');
+  assert.equal(customized.dividerPosition, 'bottom');
+  assert.equal(customized.spacerHeight, 40);
+
+  const reverted = clearDividerCustomOverride(customized);
+  assert.equal(hasDividerCustomOverride(reverted), false);
+  assert.equal(reverted.dividerColor, undefined);
+  assert.equal(reverted.dividerPosition, undefined);
+  assert.equal(reverted.spacerHeight, 40);
 });

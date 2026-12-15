@@ -108,11 +108,14 @@ export function parseHtmlLog(
         if (rawNodeType === 'divider') {
           const styleMatch = attrs.match(/data-divider-style\s*=\s*(["'])(.*?)\1/i);
           const colorMatch = attrs.match(/data-divider-color\s*=\s*(["'])(.*?)\1/i);
+          const posMatch = attrs.match(/data-divider-position\s*=\s*(["'])(.*?)\1/i);
+          const heightMatch = attrs.match(/data-spacer-height\s*=\s*(["'])(.*?)\1/i);
+          const unitMatch = attrs.match(/data-spacer-unit\s*=\s*(["'])(.*?)\1/i);
           const labelMatch = inner.match(
             /<span[^>]*class\s*=\s*(["'])[^"']*\bnode-divider-label\b[^"']*\1[^>]*>([\s\S]*?)<\/span>/i,
           );
           let label = labelMatch ? decodeHtml(labelMatch[2]).trim() : '';
-          if (styleMatch?.[2] === 'ornament') {
+          if (styleMatch?.[2] === 'ornament' && !/node-divider-ornament/i.test(inner)) {
             label = label.replace(/^✦\s*|\s*✦$/g, '').trim();
           }
           blocks.push({
@@ -128,6 +131,9 @@ export function parseHtmlLog(
             nodeData: normalizeNodeData('divider', {
               dividerStyle: styleMatch?.[2],
               dividerColor: colorMatch ? decodeHtml(colorMatch[2]) : '',
+              dividerPosition: posMatch?.[2],
+              spacerHeight: heightMatch?.[2],
+              spacerUnit: unitMatch?.[2],
             }),
           });
           continue;
@@ -142,9 +148,12 @@ export function parseHtmlLog(
           diceResult: '',
           channel,
           sourceType: '',
-          nodeType: 'spacer',
-          nodeData: normalizeNodeData('spacer', {
-            spacerHeight: heightMatch?.[2],
+          nodeType: 'divider',
+          nodeData: normalizeNodeData('divider', {
+            dividerStyle: 'none',
+            dividerPosition: 'middle',
+            spacerUnit: 'px',
+            spacerHeight: heightMatch?.[2] ?? 48,
           }),
         });
         continue;

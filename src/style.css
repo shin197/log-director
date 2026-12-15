@@ -1597,6 +1597,25 @@ code {
   line-height: 1.45;
 }
 
+.style-picker-divider-action {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.style-picker-custom-btn {
+  width: 100%;
+  justify-content: center;
+  font-size: 12px;
+  padding: 5px 8px;
+}
+
+.style-picker-custom-btn.is-custom {
+  color: var(--warn);
+  border-color: rgba(240, 195, 109, 0.45);
+  background: rgba(240, 195, 109, 0.08);
+}
+
 .dice-textarea {
   border-left: 2px solid var(--accent-border);
 }
@@ -2182,22 +2201,44 @@ code {
   flex-wrap: wrap;
 }
 
+.composer-node-row.composer-node-bottom {
+  align-items: stretch;
+  flex-wrap: nowrap;
+}
+
+.composer-node-row.composer-node-bottom .composer-spacer-custom,
+.composer-node-row.composer-node-bottom .composer-unit-group {
+  align-self: center;
+}
+
+.composer-node-row.composer-node-bottom .composer-node-submit-btn {
+  width: 60px;
+  height: auto;
+  min-height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .composer-node-row .channel-picker {
   margin-left: auto;
 }
 
-.composer-spacer-preview {
-  flex: 1;
-  min-width: 140px;
-  height: 36px;
-  border: 1px dashed var(--border-default);
-  border-radius: var(--radius-md);
-  background: rgba(255, 255, 255, 0.02);
-  display: flex;
+.composer-pos-group,
+.composer-unit-group {
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  font-size: 11.5px;
-  color: var(--text-muted);
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.composer-pos-group button.is-selected,
+.composer-unit-group button.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .composer-node-thumb {
@@ -2243,34 +2284,30 @@ code {
   color: var(--text-secondary);
 }
 
-.composer-spacer-row {
-  justify-content: flex-start;
-}
-
-.composer-spacer-presets {
+.composer-spacer-controls {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
-.composer-spacer-presets button.is-selected {
-  border-color: var(--accent);
-  background: var(--accent-dim);
-  color: var(--accent);
-  font-weight: 600;
+.node-divider-override-row {
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-subtle);
 }
 
 .composer-spacer-custom {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   font-size: 12px;
   color: var(--text-secondary);
+  flex-shrink: 0;
 }
 
 .composer-spacer-custom input {
-  width: 68px;
+  width: 64px;
+  height: 30px;
   text-align: right;
 }
 
@@ -4676,6 +4713,23 @@ dialog::backdrop {
   max-width: 132px;
 }
 
+.style-prop-field.is-color.has-reset {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 132px;
+  max-width: none;
+}
+
+.style-prop-inline {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.style-prop-inline .color-input-group {
+  width: 132px;
+}
+
 .color-field-row {
   display: flex;
   align-items: stretch;
@@ -5085,6 +5139,22 @@ dialog::backdrop {
 
 .node-meta-channel {
   margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.node-override-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: rgba(240, 195, 109, 0.12);
+  color: var(--warn);
+  border: 1px solid rgba(240, 195, 109, 0.38);
 }
 
 .node-image-figure {
@@ -5121,11 +5191,92 @@ dialog::backdrop {
   font-size: 12.5px;
 }
 
+.node-divider-box {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.node-divider-box.has-spacing {
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.015);
+  padding: 4px 8px;
+}
+
+.node-divider-box.is-pure-spacer {
+  min-height: 28px;
+  border: 1px dashed var(--border-default);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.02);
+  padding: 4px 8px;
+}
+
 .node-divider-display {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 6px 0;
+  width: 100%;
+}
+
+.node-divider-display.style-none,
+.node-divider-display.style-quote,
+.node-divider-display.style-bracket {
+  justify-content: center;
+}
+
+.node-divider-display.style-quote {
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.node-divider-display.style-quote .node-divider-label {
+  padding-top: 8px;
+}
+
+.node-divider-quote-mark {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 38px;
+  line-height: 0.85;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.node-divider-display.style-bracket {
+  align-items: stretch;
+  gap: 12px;
+}
+
+.node-divider-display.style-bracket .node-divider-label {
+  padding: 6px 0;
+  align-self: center;
+}
+
+.node-divider-bracket {
+  width: 9px;
+  align-self: stretch;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  border-top: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+}
+
+.node-divider-bracket.is-left {
+  border-left: 2px solid currentColor;
+}
+
+.node-divider-bracket.is-right {
+  border-right: 2px solid currentColor;
+}
+
+.node-divider-ornament {
+  font-size: 13px;
+  line-height: 1;
+  flex-shrink: 0;
+  user-select: none;
 }
 
 .node-divider-line {
@@ -5139,19 +5290,18 @@ dialog::backdrop {
   font-weight: 600;
   color: var(--text-secondary);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   text-align: center;
-  flex-shrink: 0;
+  max-width: 100%;
+  min-width: 0;
+  flex-shrink: 1;
 }
 
-.node-spacer-display {
+.node-spacer-inner {
   width: 100%;
-  min-height: 24px;
-  border: 1px dashed var(--border-default);
-  border-radius: var(--radius-md);
-  background: rgba(255, 255, 255, 0.02);
   display: flex;
-  align-items: center;
   justify-content: center;
+  padding: 2px 0;
 }
 
 .node-spacer-label {
@@ -5161,6 +5311,20 @@ dialog::backdrop {
   border-radius: 999px;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
+}
+
+.node-divider-spacing-badge {
+  position: absolute;
+  right: 6px;
+  bottom: 4px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 1px 6px;
+  pointer-events: none;
+  opacity: 0.78;
 }
 
 .node-editor {
@@ -5179,6 +5343,27 @@ dialog::backdrop {
   background: var(--accent-dim);
   color: var(--accent);
   border: 1px solid var(--accent-border);
+}
+
+.node-style-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.node-style-mode-badge.is-global {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+}
+
+.node-style-mode-badge.is-custom {
+  background: rgba(240, 195, 109, 0.14);
+  color: var(--warn);
+  border: 1px solid rgba(240, 195, 109, 0.45);
 }
 
 .node-editor-fields {
@@ -5207,4 +5392,7 @@ dialog::backdrop {
 .node-editor-caption {
   flex: 1;
   min-width: 180px;
+  min-height: 34px;
+  line-height: 1.45;
+  padding: 6px 10px;
 }

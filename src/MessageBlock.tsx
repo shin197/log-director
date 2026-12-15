@@ -9,24 +9,30 @@ import { useState, useEffect, useRef } from 'react';
 import type {
   Block,
   Character,
-  DividerNodeStyle,
+  DividerPosition,
   ImageNodeSize,
   Scene,
 } from './core';
+import { DividerFields } from './DividerFields';
+import { notifyError } from './Toast';
 import {
   clampSpacerHeight,
-  DIVIDER_STYLE_OPTIONS,
+  clearDividerCustomOverride,
+  enableDividerCustomOverride,
+  formatSpacerDisplay,
+  getDividerJustifyCss,
   getImageMaxWidthCss,
   getNodeSummaryLabel,
   getNodeType,
   getNodeTypeLabel,
+  hasDividerCustomOverride,
   IMAGE_SIZE_OPTIONS,
-  MAX_SPACER_HEIGHT,
-  MIN_SPACER_HEIGHT,
+  normalizeDividerPosition,
   normalizeDividerStyle,
   normalizeImageSize,
   normalizeNodeData,
-  SPACER_HEIGHT_PRESETS,
+  normalizeOptionalDividerPosition,
+  normalizeSpacerUnit,
 } from './nodes';
 import {
   applyBulkReplacedText,
@@ -86,6 +92,9 @@ export function MessageBlock({
   styleProps,
   styleCards = [],
   dividerColor,
+  dividerNodeColor,
+  dividerNodePosition,
+  metaColor,
   toggle,
   onSplit,
   save,
@@ -104,6 +113,9 @@ export function MessageBlock({
   styleProps?: MessageStyleProps;
   styleCards?: StyleCard[];
   dividerColor?: string;
+  dividerNodeColor?: string;
+  dividerNodePosition?: DividerPosition;
+  metaColor?: string;
   onJump?: () => void;
   onEyedrop?: () => void;
   scene?: Scene;
@@ -179,7 +191,6 @@ export function MessageBlock({
     if (draftNodeType !== 'message') {
       nextBlock.nodeType = draftNodeType;
       nextBlock.nodeData = normalizeNodeData(draftNodeType, draft.nodeData);
-      if (draftNodeType === 'spacer') nextBlock.text = '';
     }
     if (cleanStyleIds.length > 0) nextBlock.styleIds = cleanStyleIds;
     else delete nextBlock.styleIds;
@@ -196,6 +207,14 @@ export function MessageBlock({
   const finish = () => {
     if (bulkContext) {
       bulkContext.onSave();
+      return;
+    }
+    if (
+      getNodeType(draft) === 'divider' &&
+      hasDividerCustomOverride(draft.nodeData) &&
+      !/^#[0-9a-f]{6}$/i.test((draft.nodeData?.dividerColor ?? '').trim())
+    ) {
+      notifyError('색상은 #RRGGBB 형식으로 입력해주세요.');
       return;
     }
     save(preparedDraft());
@@ -221,6 +240,8 @@ export function MessageBlock({
   const activeBlock = isBulk ? b : editing ? draft : b;
   const nodeType = getNodeType(activeBlock);
   const specialNode = nodeType !== 'message';
+  const isDividerCustom =
+    nodeType === 'divider' && hasDividerCustomOverride(activeBlock.nodeData);
   const isSystem = !specialNode && activeBlock.sourceType === 'system';
   const timeText = displayTime(b.timestamp, display);
 
@@ -493,6 +514,13 @@ export function MessageBlock({
                   <span className="node-type-badge">
                     {getNodeTypeLabel(nodeType)} 노드
                   </span>
+                  {nodeType === 'divider' && isDividerCustom && (
+                    <span
+                      className={`node-style-mode-badge is-custom`}
+                    >
+                      사용자 지정
+                    </span>
+                  )}
                   <ChannelPicker
                     value={draft.channel ?? ''}
                     channels={channels}
@@ -538,14 +566,25 @@ export function MessageBlock({
                           </option>
                         ))}
                       </select>
-                      <input
+                      <textarea
                         className="node-editor-caption"
                         aria-label="이미지 설명(캡션)"
-                        placeholder="이미지 설명/캡션 (선택)"
+                        rows={Math.max(2, Math.min(5, (draft.text || '').split('\n').length))}
+                        placeholder="이미지 설명/캡션 (선택 · Shift+Enter 줄바꿈)"
                         value={draft.text}
                         onChange={(e) => setDraft({ ...draft, text: e.target.value })}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                          if (
+                            handleWrapKeyDown(
+                              e,
+                              draft.text,
+                              (next) => setDraft((prev) => ({ ...prev, text: next })),
+                              display.autoWrapQuotes ?? true,
+                            )
+                          ) {
+                            return;
+                          }
+                          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                             e.preventDefault();
                             finish();
                           }
@@ -555,339 +594,264 @@ export function MessageBlock({
                   </div>
                 )}
                 {nodeType === 'divider' && (
-                  <div className="node-editor-fields">
-                    <div className="node-editor-subrow">
-                      <select
-                        className="node-editor-select"
-                        aria-label="구분선 스타일"
-                        value={normalizeDividerStyle(draft.nodeData?.dividerStyle)}
-                        onChange={(e) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            nodeData: {
-                              ...prev.nodeData,
-                              dividerStyle: e.target.value as DividerNodeStyle,
-                            },
-                          }))
-                        }
-                      >
-                        {DIVIDER_STYLE_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                      <ColorInput
-                        className="editor-color-group"
-                        title="구분선 색상"
-                        value={draft.nodeData?.dividerColor ?? ''}
-                        onChange={(nextColor) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            nodeData: {
-                              ...prev.nodeData,
-                              dividerColor: nextColor,
-                            },
-                          }))
-                        }
-                      />
-                      {draft.nodeData?.dividerColor && (
-                        <button
-                          type="button"
-                          className="ghost compact-btn"
-                          onClick={() =>
-                            setDraft((prev) => ({
-                              ...prev,
-                              nodeData: { ...prev.nodeData, dividerColor: '' },
-                            }))
-                          }
-                        >
-                          기본
-                        </button>
-                      )}
-                    </div>
-                    <input
-                      className="node-editor-caption"
-                      aria-label="구분선 문구"
-                      placeholder="가운데 표시할 문구 (선택)"
-                      value={draft.text}
-                      onChange={(e) => setDraft({ ...draft, text: e.target.value })}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                          e.preventDefault();
-                          finish();
-                        }
-                      }}
-                    />
-                  </div>
-                )}
-                {nodeType === 'spacer' && (
-                  <div className="node-editor-fields">
-                    <div className="node-editor-subrow">
-                      <div className="composer-spacer-presets" role="group" aria-label="여백 프리셋">
-                        {SPACER_HEIGHT_PRESETS.map((preset) => (
-                          <button
-                            key={preset}
-                            type="button"
-                            className={`compact-btn${clampSpacerHeight(draft.nodeData?.spacerHeight) === preset ? ' is-selected' : ''}`}
-                            onClick={() =>
-                              setDraft((prev) => ({
-                                ...prev,
-                                nodeData: { ...prev.nodeData, spacerHeight: preset },
-                              }))
+                  <DividerFields
+                    allowOverrides={isDividerCustom}
+                    values={{
+                      dividerStyle: normalizeDividerStyle(draft.nodeData?.dividerStyle),
+                      dividerColor: isDividerCustom
+                        ? (draft.nodeData?.dividerColor ?? '')
+                        : '',
+                      dividerPosition: isDividerCustom
+                        ? normalizeDividerPosition(
+                          draft.nodeData?.dividerPosition ?? dividerNodePosition,
+                        )
+                        : normalizeOptionalDividerPosition(draft.nodeData?.dividerPosition),
+                      spacerUnit: normalizeSpacerUnit(draft.nodeData?.spacerUnit),
+                      spacerHeight: clampSpacerHeight(
+                        draft.nodeData?.spacerHeight,
+                        normalizeSpacerUnit(draft.nodeData?.spacerUnit),
+                      ),
+                      text: draft.text,
+                    }}
+                    onChange={(nextFields) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        text: nextFields.text,
+                        nodeData: {
+                          ...prev.nodeData,
+                          dividerStyle: nextFields.dividerStyle,
+                          ...(isDividerCustom
+                            ? {
+                              dividerColor: nextFields.dividerColor,
+                              dividerPosition: nextFields.dividerPosition,
                             }
-                          >
-                            {preset}px
-                          </button>
-                        ))}
-                      </div>
-                      <label className="composer-spacer-custom">
-                        <input
-                          type="number"
-                          min={MIN_SPACER_HEIGHT}
-                          max={MAX_SPACER_HEIGHT}
-                          step={4}
-                          aria-label="여백 높이 (px)"
-                          value={clampSpacerHeight(draft.nodeData?.spacerHeight)}
-                          onChange={(e) =>
-                            setDraft((prev) => ({
-                              ...prev,
-                              nodeData: {
-                                ...prev.nodeData,
-                                spacerHeight: clampSpacerHeight(e.target.value),
-                              },
-                            }))
-                          }
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                              e.preventDefault();
-                              finish();
-                            }
-                          }}
-                        />
-                        <span>px</span>
-                      </label>
-                    </div>
-                  </div>
+                            : {}),
+                          spacerHeight: nextFields.spacerHeight,
+                          spacerUnit: nextFields.spacerUnit,
+                        },
+                      }))
+                    }
+                    onSubmit={finish}
+                  />
                 )}
               </div>
             ) : (
               <>
                 <div className="editor-meta-row">
                   {bulkContext ? (
-                <SpeakerPicker
-                  draft={activeBlock}
-                  characters={characters}
-                  mixed={bulkContext.mixedSpeakers && !bulkContext.state.speakerAction}
-                  onPickCharacter={(character) => {
-                    setOptions(false);
-                    bulkContext.onChangeState((prev) => ({
-                      ...prev,
-                      speakerAction: { type: 'character', character },
-                      color: undefined,
-                      iconUrl: undefined,
-                    }));
-                  }}
-                  onUnlink={() => {
-                    setOptions(false);
-                    bulkContext.onChangeState((prev) => ({
-                      ...prev,
-                      speakerAction: { type: 'unlink' },
-                      iconUrl: undefined,
-                    }));
-                  }}
-                  onCustomSpeaker={(speaker) => {
-                    setOptions(false);
-                    bulkContext.onChangeState((prev) => ({
-                      ...prev,
-                      speakerAction: { type: 'custom', speaker },
-                      iconUrl: undefined,
-                    }));
-                  }}
-                />
-              ) : (
-                <SpeakerPicker
-                  draft={draft}
-                  characters={characters}
-                  onChange={(nextDraft) => {
-                    if (
-                      nextDraft.characterId !== draft.characterId ||
-                      nextDraft.sourceType !== draft.sourceType
-                    ) {
-                      setOptions(false);
+                    <SpeakerPicker
+                      draft={activeBlock}
+                      characters={characters}
+                      mixed={bulkContext.mixedSpeakers && !bulkContext.state.speakerAction}
+                      onPickCharacter={(character) => {
+                        setOptions(false);
+                        bulkContext.onChangeState((prev) => ({
+                          ...prev,
+                          speakerAction: { type: 'character', character },
+                          color: undefined,
+                          iconUrl: undefined,
+                        }));
+                      }}
+                      onUnlink={() => {
+                        setOptions(false);
+                        bulkContext.onChangeState((prev) => ({
+                          ...prev,
+                          speakerAction: { type: 'unlink' },
+                          iconUrl: undefined,
+                        }));
+                      }}
+                      onCustomSpeaker={(speaker) => {
+                        setOptions(false);
+                        bulkContext.onChangeState((prev) => ({
+                          ...prev,
+                          speakerAction: { type: 'custom', speaker },
+                          iconUrl: undefined,
+                        }));
+                      }}
+                    />
+                  ) : (
+                    <SpeakerPicker
+                      draft={draft}
+                      characters={characters}
+                      onChange={(nextDraft) => {
+                        if (
+                          nextDraft.characterId !== draft.characterId ||
+                          nextDraft.sourceType !== draft.sourceType
+                        ) {
+                          setOptions(false);
+                        }
+                        setDraft(nextDraft);
+                      }}
+                    />
+                  )}
+
+                  {isCustomSpeaker && (
+                    <ColorInput
+                      className="editor-color-group"
+                      title="화자 색상"
+                      value={customColorValue}
+                      onChange={setCustomColor}
+                    />
+                  )}
+
+                  <ChannelPicker
+                    value={
+                      isBulk
+                        ? (bulkContext.state.channel ?? b.channel ?? '')
+                        : (draft.channel ?? '')
                     }
-                    setDraft(nextDraft);
-                  }}
-                />
-              )}
+                    channels={channels}
+                    mixed={
+                      isBulk &&
+                      bulkContext.mixedChannels &&
+                      bulkContext.state.channel === undefined
+                    }
+                    onChange={(val) => {
+                      if (bulkContext) {
+                        bulkContext.onChangeState((prev) => ({ ...prev, channel: val }));
+                      } else {
+                        setDraft({ ...draft, channel: val });
+                      }
+                    }}
+                  />
+                  <input
+                    className="meta-time"
+                    aria-label="타임스탬프"
+                    placeholder={isBulk ? '타임스탬프 (일괄)' : '타임스탬프'}
+                    value={
+                      isBulk
+                        ? (bulkContext.state.timestamp ?? b.timestamp ?? '')
+                        : (draft.timestamp ?? '')
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (bulkContext) {
+                        bulkContext.onChangeState((prev) => ({ ...prev, timestamp: val }));
+                      } else {
+                        setDraft({ ...draft, timestamp: val });
+                      }
+                    }}
+                  />
+                </div>
 
-              {isCustomSpeaker && (
-                <ColorInput
-                  className="editor-color-group"
-                  title="화자 색상"
-                  value={customColorValue}
-                  onChange={setCustomColor}
-                />
-              )}
-
-              <ChannelPicker
-                value={
-                  isBulk
-                    ? (bulkContext.state.channel ?? b.channel ?? '')
-                    : (draft.channel ?? '')
-                }
-                channels={channels}
-                mixed={
-                  isBulk &&
-                  bulkContext.mixedChannels &&
-                  bulkContext.state.channel === undefined
-                }
-                onChange={(val) => {
-                  if (bulkContext) {
-                    bulkContext.onChangeState((prev) => ({ ...prev, channel: val }));
-                  } else {
-                    setDraft({ ...draft, channel: val });
-                  }
-                }}
-              />
-              <input
-                className="meta-time"
-                aria-label="타임스탬프"
-                placeholder={isBulk ? '타임스탬프 (일괄)' : '타임스탬프'}
-                value={
-                  isBulk
-                    ? (bulkContext.state.timestamp ?? b.timestamp ?? '')
-                    : (draft.timestamp ?? '')
-                }
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (bulkContext) {
-                    bulkContext.onChangeState((prev) => ({ ...prev, timestamp: val }));
-                  } else {
-                    setDraft({ ...draft, timestamp: val });
-                  }
-                }}
-              />
-            </div>
-
-            {options && canEditFace && !isSystem && !faceCharacter && (
-              <ImageUrlInput
-                inputRef={urlInputRef}
-                className="editor-url-input"
-                value={resolveImageUrl(
-                  isBulk
-                    ? (bulkContext.state.iconUrl ?? activeBlock.iconUrl ?? '')
-                    : (draft.iconUrl ?? ''),
-                  images,
+                {options && canEditFace && !isSystem && !faceCharacter && (
+                  <ImageUrlInput
+                    inputRef={urlInputRef}
+                    className="editor-url-input"
+                    value={resolveImageUrl(
+                      isBulk
+                        ? (bulkContext.state.iconUrl ?? activeBlock.iconUrl ?? '')
+                        : (draft.iconUrl ?? ''),
+                      images,
+                    )}
+                    onChange={(val) => {
+                      if (bulkContext) {
+                        bulkContext.onChangeState((prev) => ({ ...prev, iconUrl: val }));
+                      } else {
+                        setDraft({ ...draft, iconUrl: val });
+                      }
+                    }}
+                    onClose={() => setOptions(false)}
+                  />
                 )}
-                onChange={(val) => {
-                  if (bulkContext) {
-                    bulkContext.onChangeState((prev) => ({ ...prev, iconUrl: val }));
-                  } else {
-                    setDraft({ ...draft, iconUrl: val });
-                  }
-                }}
-                onClose={() => setOptions(false)}
-              />
-            )}
 
-            {bulkContext ? (
-              <BulkTextEditor
-                previewText={applyBulkReplacedText(
-                  bulkContext.originalRepText,
-                  bulkContext.state.replaceFind,
-                  bulkContext.state.replaceTo,
+                {bulkContext ? (
+                  <BulkTextEditor
+                    previewText={applyBulkReplacedText(
+                      bulkContext.originalRepText,
+                      bulkContext.state.replaceFind,
+                      bulkContext.state.replaceTo,
+                    )}
+                    prefix={bulkContext.state.textPrefix}
+                    suffix={bulkContext.state.textSuffix}
+                    onChangePrefix={(textPrefix) =>
+                      bulkContext.onChangeState((prev) => ({ ...prev, textPrefix }))
+                    }
+                    onChangeSuffix={(textSuffix) =>
+                      bulkContext.onChangeState((prev) => ({ ...prev, textSuffix }))
+                    }
+                    onSave={finish}
+                    replaceOpen={bulkContext.replaceOpen}
+                    replaceFind={bulkContext.state.replaceFind}
+                    replaceTo={bulkContext.state.replaceTo}
+                    replaceMatchCount={bulkContext.replaceMatchCount}
+                    onToggleReplace={bulkContext.onToggleReplace}
+                    onCloseReplace={bulkContext.onCloseReplace}
+                    onChangeReplaceFind={(replaceFind) =>
+                      bulkContext.onChangeState((prev) => ({ ...prev, replaceFind }))
+                    }
+                    onChangeReplaceTo={(replaceTo) =>
+                      bulkContext.onChangeState((prev) => ({ ...prev, replaceTo }))
+                    }
+                    onClearReplace={() =>
+                      bulkContext.onChangeState((prev) => ({
+                        ...prev,
+                        replaceFind: '',
+                        replaceTo: '',
+                      }))
+                    }
+                    autoWrapQuotes={display.autoWrapQuotes ?? true}
+                  />
+                ) : (
+                  <textarea
+                    autoFocus
+                    ref={bodyRef}
+                    aria-label="메시지 본문"
+                    placeholder="메시지 본문…"
+                    rows={Math.max(1, Math.min(18, draft.text.split('\n').length))}
+                    value={draft.text}
+                    onChange={(e) => setDraft({ ...draft, text: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.code === 'KeyD' || e.key.toLowerCase() === 'd')) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (!e.repeat && !e.nativeEvent.isComposing) splitDraft(e.shiftKey);
+                        return;
+                      }
+                      if (
+                        handleWrapKeyDown(
+                          e,
+                          draft.text,
+                          (text) => setDraft({ ...draft, text }),
+                          display.autoWrapQuotes ?? true,
+                        )
+                      )
+                        return;
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        finish();
+                      }
+                    }}
+                  />
                 )}
-                prefix={bulkContext.state.textPrefix}
-                suffix={bulkContext.state.textSuffix}
-                onChangePrefix={(textPrefix) =>
-                  bulkContext.onChangeState((prev) => ({ ...prev, textPrefix }))
-                }
-                onChangeSuffix={(textSuffix) =>
-                  bulkContext.onChangeState((prev) => ({ ...prev, textSuffix }))
-                }
-                onSave={finish}
-                replaceOpen={bulkContext.replaceOpen}
-                replaceFind={bulkContext.state.replaceFind}
-                replaceTo={bulkContext.state.replaceTo}
-                replaceMatchCount={bulkContext.replaceMatchCount}
-                onToggleReplace={bulkContext.onToggleReplace}
-                onCloseReplace={bulkContext.onCloseReplace}
-                onChangeReplaceFind={(replaceFind) =>
-                  bulkContext.onChangeState((prev) => ({ ...prev, replaceFind }))
-                }
-                onChangeReplaceTo={(replaceTo) =>
-                  bulkContext.onChangeState((prev) => ({ ...prev, replaceTo }))
-                }
-                onClearReplace={() =>
-                  bulkContext.onChangeState((prev) => ({
-                    ...prev,
-                    replaceFind: '',
-                    replaceTo: '',
-                  }))
-                }
-                autoWrapQuotes={display.autoWrapQuotes ?? true}
-              />
-            ) : (
-              <textarea
-                autoFocus
-                ref={bodyRef}
-                aria-label="메시지 본문"
-                placeholder="메시지 본문…"
-                rows={Math.max(1, Math.min(18, draft.text.split('\n').length))}
-                value={draft.text}
-                onChange={(e) => setDraft({ ...draft, text: e.target.value })}
-                onKeyDown={(e) => {
-                  if (e.altKey && !e.ctrlKey && !e.metaKey && (e.code === 'KeyD' || e.key.toLowerCase() === 'd')) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    if (!e.repeat && !e.nativeEvent.isComposing) splitDraft(e.shiftKey);
-                    return;
-                  }
-                  if (
-                    handleWrapKeyDown(
-                      e,
-                      draft.text,
-                      (text) => setDraft({ ...draft, text }),
-                      display.autoWrapQuotes ?? true,
-                    )
-                  )
-                    return;
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    finish();
-                  }
-                }}
-              />
-            )}
 
-            {showDiceEditor && (
-              <textarea
-                className="dice-textarea"
-                aria-label="주사위 판정"
-                placeholder={
-                  isBulk ? '모든 선택 메시지에 적용할 주사위 판정…' : '주사위 판정 결과…'
-                }
-                rows={Math.max(1, Math.min(6, (diceValue || '').split('\n').length))}
-                value={diceValue}
-                onChange={(e) => setDiceValue(e.target.value)}
-                onKeyDown={(e) => {
-                  if (
-                    handleWrapKeyDown(
-                      e,
-                      diceValue,
-                      setDiceValue,
-                      display.autoWrapQuotes ?? true,
-                    )
-                  )
-                    return;
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    finish();
-                  }
-                }}
-              />
-            )}
+                {showDiceEditor && (
+                  <textarea
+                    className="dice-textarea"
+                    aria-label="주사위 판정"
+                    placeholder={
+                      isBulk ? '모든 선택 메시지에 적용할 주사위 판정…' : '주사위 판정 결과…'
+                    }
+                    rows={Math.max(1, Math.min(6, (diceValue || '').split('\n').length))}
+                    value={diceValue}
+                    onChange={(e) => setDiceValue(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (
+                        handleWrapKeyDown(
+                          e,
+                          diceValue,
+                          setDiceValue,
+                          display.autoWrapQuotes ?? true,
+                        )
+                      )
+                        return;
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        finish();
+                      }
+                    }}
+                  />
+                )}
               </>
             )}
 
@@ -979,7 +943,7 @@ export function MessageBlock({
                       )
                         ? ' is-has-styles'
                         : ''
-                      : (draft.styleIds?.length ?? 0) > 0
+                      : (draft.styleIds?.length ?? 0) > 0 || isDividerCustom
                         ? ' is-has-styles'
                         : ''
                       }`}
@@ -1004,6 +968,11 @@ export function MessageBlock({
                       const singleCount = (draft.styleIds ?? []).filter((id) =>
                         styleCards.some((c) => c.id === id),
                       ).length;
+                      if (isDividerCustom) {
+                        return singleCount > 0
+                          ? ` (${singleCount} · 사용자 지정)`
+                          : ' (사용자 지정)';
+                      }
                       return singleCount > 0 ? ` (${singleCount})` : '';
                     })()}
                   </button>
@@ -1097,6 +1066,28 @@ export function MessageBlock({
                           })}
                         </div>
                       )}
+                      {nodeType === 'divider' && !isBulk && (
+                        <div className="style-picker-divider-action">
+                          <button
+                            type="button"
+                            className={`style-picker-custom-btn${isDividerCustom ? ' is-custom' : ''}`}
+                            onClick={() => {
+                              setDraft((prev) => ({
+                                ...prev,
+                                nodeData: isDividerCustom
+                                  ? clearDividerCustomOverride(prev.nodeData)
+                                  : enableDividerCustomOverride(prev.nodeData, {
+                                    color: dividerNodeColor || dividerColor,
+                                    position: dividerNodePosition,
+                                  }),
+                              }));
+                              setStyleMenuOpen(false);
+                            }}
+                          >
+                            {isDividerCustom ? '기본값 사용' : '사용자 지정...'}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1117,9 +1108,19 @@ export function MessageBlock({
           </div>
         ) : specialNode ? (
           <div className={`node-read node-read-${nodeType}`}>
-            {display.showChannel && b.channel && (
+            {((display.showChannel && b.channel) || isDividerCustom) && (
               <div className="node-meta-channel">
-                <span className="channel-tag">{b.channel}</span>
+                {display.showChannel && b.channel && (
+                  <span className="channel-tag">{b.channel}</span>
+                )}
+                {isDividerCustom && (
+                  <span
+                    className="node-override-tag"
+                    title="전역 스타일 대신 사용자 지정 색상·위치 사용 중"
+                  >
+                    사용자 지정
+                  </span>
+                )}
               </div>
             )}
             {nodeType === 'image' && (() => {
@@ -1153,55 +1154,136 @@ export function MessageBlock({
             {nodeType === 'divider' && (() => {
               const divStyle = normalizeDividerStyle(b.nodeData?.dividerStyle);
               const divColor = b.nodeData?.dividerColor?.trim() || '';
+              const unit = normalizeSpacerUnit(b.nodeData?.spacerUnit);
+              const h = clampSpacerHeight(b.nodeData?.spacerHeight, unit);
+              const pos = normalizeDividerPosition(
+                b.nodeData?.dividerPosition ?? dividerNodePosition,
+              );
+              const justifyContent = getDividerJustifyCss(pos);
               const label = b.text.trim();
+              const isPureSpacer = divStyle === 'none' && !label;
               const borderStyle =
                 divStyle === 'dashed' || divStyle === 'dotted' || divStyle === 'double'
                   ? divStyle
                   : 'solid';
               const borderWidth = divStyle === 'double' ? '3px' : '1px';
-              const lineColor = divColor || dividerColor || 'var(--border-strong)';
-              const centerText =
-                divStyle === 'ornament'
-                  ? label
-                    ? `✦ ${label} ✦`
-                    : '✦'
-                  : label;
+              const lineColor =
+                divColor || dividerNodeColor || dividerColor || 'var(--border-strong)';
+              const symbolColor =
+                divColor || dividerNodeColor || metaColor || 'var(--text-secondary)';
+              const resolvedLabelColor =
+                typeof resolvedVisualStyle?.textStyle?.color === 'string'
+                  ? resolvedVisualStyle.textStyle.color
+                  : undefined;
+              const labelInlineStyle = {
+                ...(resolvedVisualStyle?.textStyle as React.CSSProperties | undefined),
+                color: divColor || resolvedLabelColor,
+              };
+              const lineCss = {
+                borderTopStyle: borderStyle,
+                borderTopWidth: borderWidth,
+                borderTopColor: lineColor,
+              } as const;
               return (
-                <div className={`node-divider-display style-${divStyle}`}>
-                  <span
-                    className="node-divider-line"
-                    style={{
-                      borderTopStyle: borderStyle,
-                      borderTopWidth: borderWidth,
-                      borderTopColor: lineColor,
-                    }}
-                  />
-                  {centerText && (
-                    <span
-                      className="node-divider-label"
-                      style={{ color: divColor || undefined }}
-                    >
-                      {centerText}
+                <div
+                  className={`node-divider-box${h > 0 ? ' has-spacing' : ''}${isPureSpacer ? ' is-pure-spacer' : ''}`}
+                  style={{
+                    minHeight: h > 0 ? `${h}${unit}` : undefined,
+                    justifyContent,
+                  }}
+                >
+                  {isPureSpacer ? (
+                    <div className="node-spacer-inner">
+                      <span className="node-spacer-label">
+                        ↕ 여백 · {formatSpacerDisplay(h, unit)}
+                      </span>
+                    </div>
+                  ) : divStyle === 'none' ? (
+                    <div className="node-divider-display style-none">
+                      <span className="node-divider-label" style={labelInlineStyle}>
+                        {label}
+                      </span>
+                    </div>
+                  ) : divStyle === 'quote' ? (
+                    <div className="node-divider-display style-quote">
+                      <span
+                        className="node-divider-quote-mark is-open"
+                        style={{ color: symbolColor }}
+                        aria-hidden="true"
+                      >
+                        “
+                      </span>
+                      <span className="node-divider-label" style={labelInlineStyle}>
+                        {label || ' '}
+                      </span>
+                      <span
+                        className="node-divider-quote-mark is-close"
+                        style={{ color: symbolColor }}
+                        aria-hidden="true"
+                      >
+                        ”
+                      </span>
+                    </div>
+                  ) : divStyle === 'bracket' ? (
+                    <div className="node-divider-display style-bracket">
+                      <span
+                        className="node-divider-bracket is-left"
+                        style={{ color: symbolColor }}
+                        aria-hidden="true"
+                      />
+                      <span className="node-divider-label" style={labelInlineStyle}>
+                        {label || ' '}
+                      </span>
+                      <span
+                        className="node-divider-bracket is-right"
+                        style={{ color: symbolColor }}
+                        aria-hidden="true"
+                      />
+                    </div>
+                  ) : divStyle === 'ornament' ? (
+                    <div className="node-divider-display style-ornament">
+                      <span className="node-divider-line" style={lineCss} />
+                      <span
+                        className="node-divider-ornament"
+                        style={{ color: symbolColor }}
+                        aria-hidden="true"
+                      >
+                        ✦
+                      </span>
+                      {label && (
+                        <>
+                          <span className="node-divider-label" style={labelInlineStyle}>
+                            {label}
+                          </span>
+                          <span
+                            className="node-divider-ornament"
+                            style={{ color: symbolColor }}
+                            aria-hidden="true"
+                          >
+                            ✦
+                          </span>
+                        </>
+                      )}
+                      <span className="node-divider-line" style={lineCss} />
+                    </div>
+                  ) : (
+                    <div className={`node-divider-display style-${divStyle}`}>
+                      <span className="node-divider-line" style={lineCss} />
+                      {label && (
+                        <>
+                          <span className="node-divider-label" style={labelInlineStyle}>
+                            {label}
+                          </span>
+                          <span className="node-divider-line" style={lineCss} />
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {h > 0 && !isPureSpacer && (
+                    <span className="node-divider-spacing-badge" aria-hidden="true">
+                      ↕ {formatSpacerDisplay(h, unit)}
                     </span>
                   )}
-                  {centerText && (
-                    <span
-                      className="node-divider-line"
-                      style={{
-                        borderTopStyle: borderStyle,
-                        borderTopWidth: borderWidth,
-                        borderTopColor: lineColor,
-                      }}
-                    />
-                  )}
-                </div>
-              );
-            })()}
-            {nodeType === 'spacer' && (() => {
-              const h = clampSpacerHeight(b.nodeData?.spacerHeight);
-              return (
-                <div className="node-spacer-display" style={{ minHeight: `${h}px` }}>
-                  <span className="node-spacer-label">↕ 여백 · {h}px</span>
                 </div>
               );
             })()}

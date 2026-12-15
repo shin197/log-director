@@ -5,10 +5,13 @@ import { compileQuery, sanitizeLiveQuery } from './query.ts';
 import { computeSceneRanges } from './scenes.ts';
 import {
   clampSpacerHeight,
+  getDividerJustifyCss,
   getImageMaxWidthCss,
   getNodeType,
+  normalizeDividerPosition,
   normalizeDividerStyle,
   normalizeImageSize,
+  normalizeSpacerUnit,
 } from './nodes.ts';
 import {
   buildMessageStyleObjects,
@@ -150,12 +153,18 @@ export function exportLog(
           entry.imageSize = normalizeImageSize(b.nodeData?.imageSize);
           if (b.text) entry.caption = b.text;
         } else if (nodeType === 'divider') {
-          entry.dividerStyle = normalizeDividerStyle(b.nodeData?.dividerStyle);
+          const divStyle = normalizeDividerStyle(b.nodeData?.dividerStyle);
+          const unit = normalizeSpacerUnit(b.nodeData?.spacerUnit);
+          const h = clampSpacerHeight(b.nodeData?.spacerHeight, unit);
+          entry.dividerStyle = divStyle;
+          if (b.nodeData?.dividerPosition) {
+            entry.dividerPosition = b.nodeData.dividerPosition;
+          }
+          entry.spacerHeight = h;
+          entry.spacerUnit = unit;
           if (b.nodeData?.dividerColor) {
             entry.dividerColor = b.nodeData.dividerColor;
           }
-        } else if (nodeType === 'spacer') {
-          entry.spacerHeight = clampSpacerHeight(b.nodeData?.spacerHeight);
         }
         return entry;
       }
@@ -253,12 +262,12 @@ export function exportLog(
             return parts.join(' ');
           }
           if (nodeType === 'divider') {
-            return b.text.trim()
-              ? `──────── ${b.text.trim()} ────────`
-              : '────────────────────';
-          }
-          if (nodeType === 'spacer') {
-            return '';
+            const divStyle = normalizeDividerStyle(b.nodeData?.dividerStyle);
+            const label = b.text.trim();
+            if (divStyle === 'none') return label;
+            if (divStyle === 'quote') return label ? `“${label}”` : '“”';
+            if (divStyle === 'bracket') return label ? `[ ${label} ]` : '[ ]';
+            return label ? `──────── ${label} ────────` : '────────────────────';
           }
           const isSys = b.sourceType === 'system';
           const time = displayTime(b.timestamp, settings);
@@ -286,15 +295,21 @@ export function exportLog(
           if (nodeType === 'image') {
             const img = resolveIcon(b.nodeData?.imageUrl);
             const cap = b.text.trim();
-            if (!img) return cap ? `*[이미지: ${md(cap)}]*` : '*[이미지]*';
-            return `![${md(cap || '이미지')}](${img})${cap ? `\n*${md(cap)}*` : ''}`;
+            const altCap = cap.replace(/\s+/g, ' ');
+            if (!img) return cap ? `*[이미지: ${md(altCap)}]*` : '*[이미지]*';
+            return `![${md(altCap || '이미지')}](${img})${cap ? `\n*${md(cap)}*` : ''}`;
           }
           if (nodeType === 'divider') {
+            const divStyle = normalizeDividerStyle(b.nodeData?.dividerStyle);
             const label = b.text.trim();
+            if (divStyle === 'none') return label ? `*${md(label)}*` : '&nbsp;';
+            if (divStyle === 'quote') {
+              return label
+                ? label.split('\n').map((line) => `> ${md(line)}`).join('\n')
+                : '> “”';
+            }
+            if (divStyle === 'bracket') return label ? `[ ${md(label)} ]` : '[ ]';
             return label ? `---\n\n*${md(label)}*` : '---';
-          }
-          if (nodeType === 'spacer') {
-            return '&nbsp;';
           }
           if (b.sourceType === 'system') {
             const sysCh =
@@ -445,34 +460,61 @@ export function exportLog(
           return `${scenePrefix}<article class="message log-node log-node-image size-${size}" data-node-type="image" data-image-size="${size}"${dataCh}${panelAttr ? ` style="${escape(panelAttr)}"` : ''}><figure class="node-image-figure" style="max-width:${maxW}">${imgEl}${captionEl}</figure></article>`;
         }
 
-        if (nodeType === 'divider') {
-          const divStyle = normalizeDividerStyle(b.nodeData?.dividerStyle);
-          const divColor = b.nodeData?.dividerColor?.trim() || '';
-          const label = b.text.trim();
-          const lineColor = divColor || globalStyle.dividerColor;
-          const borderStyle =
-            divStyle === 'dashed' || divStyle === 'dotted' || divStyle === 'double'
-              ? divStyle
-              : 'solid';
-          const borderWidth = divStyle === 'double' ? '3px' : '1px';
-          const lineCss = `border-top:${borderWidth} ${borderStyle} ${lineColor}`;
-          const centerContent =
-            divStyle === 'ornament'
-              ? label
-                ? `✦ ${escape(label)} ✦`
-                : '✦'
-              : label
-                ? escape(label)
-                : '';
-          const labelColorAttr = divColor ? ` style="color:${escape(divColor)}"` : '';
-          const innerHtml = centerContent
-            ? `<span class="node-divider-line" style="${escape(lineCss)}"></span><span class="node-divider-label"${labelColorAttr}>${centerContent}</span><span class="node-divider-line" style="${escape(lineCss)}"></span>`
-            : `<span class="node-divider-line" style="${escape(lineCss)}"></span>`;
-          return `${scenePrefix}<article class="message log-node log-node-divider style-${divStyle}" data-node-type="divider" data-divider-style="${divStyle}"${divColor ? ` data-divider-color="${escape(divColor)}"` : ''}${dataCh}${panelAttr ? ` style="${escape(panelAttr)}"` : ''}>${innerHtml}</article>`;
+        const divStyle = normalizeDividerStyle(b.nodeData?.dividerStyle);
+        const divColor = b.nodeData?.dividerColor?.trim() || '';
+        const explicitPos = b.nodeData?.dividerPosition;
+        const pos = normalizeDividerPosition(
+          explicitPos ?? globalStyle.dividerNodePosition,
+        );
+        const unit = normalizeSpacerUnit(b.nodeData?.spacerUnit);
+        const h = clampSpacerHeight(b.nodeData?.spacerHeight, unit);
+        const justify = getDividerJustifyCss(pos);
+        const label = b.text.trim();
+        const lineColor =
+          divColor || globalStyle.dividerNodeColor || globalStyle.dividerColor;
+        const symbolColor =
+          divColor || globalStyle.dividerNodeColor || globalStyle.metaColor;
+        const borderStyle =
+          divStyle === 'dashed' || divStyle === 'dotted' || divStyle === 'double'
+            ? divStyle
+            : 'solid';
+        const borderWidth = divStyle === 'double' ? '3px' : '1px';
+        const lineCss = `border-top:${borderWidth} ${borderStyle} ${lineColor}`;
+        const labelColorAttr = divColor ? ` style="color:${escape(divColor)}"` : '';
+        const symColorAttr = ` style="color:${escape(symbolColor)}"`;
+        const isPureSpacer = divStyle === 'none' && !label;
+        let innerHtml = '';
+        if (!isPureSpacer) {
+          if (divStyle === 'none') {
+            innerHtml = `<div class="node-divider-inner style-none"><span class="node-divider-label"${labelColorAttr}>${escape(label)}</span></div>`;
+          } else if (divStyle === 'quote') {
+            innerHtml = `<div class="node-divider-inner style-quote"><span class="node-divider-quote-mark is-open"${symColorAttr} aria-hidden="true">“</span><span class="node-divider-label"${labelColorAttr}>${label ? escape(label) : ' '}</span><span class="node-divider-quote-mark is-close"${symColorAttr} aria-hidden="true">”</span></div>`;
+          } else if (divStyle === 'bracket') {
+            innerHtml = `<div class="node-divider-inner style-bracket"><span class="node-divider-bracket is-left"${symColorAttr} aria-hidden="true"></span><span class="node-divider-label"${labelColorAttr}>${label ? escape(label) : ' '}</span><span class="node-divider-bracket is-right"${symColorAttr} aria-hidden="true"></span></div>`;
+          } else if (divStyle === 'ornament') {
+            const labelHtml = label
+              ? `<span class="node-divider-label"${labelColorAttr}>${escape(label)}</span><span class="node-divider-ornament"${symColorAttr} aria-hidden="true">✦</span>`
+              : '';
+            innerHtml = `<div class="node-divider-inner style-ornament"><span class="node-divider-line" style="${escape(lineCss)}"></span><span class="node-divider-ornament"${symColorAttr} aria-hidden="true">✦</span>${labelHtml}<span class="node-divider-line" style="${escape(lineCss)}"></span></div>`;
+          } else if (label) {
+            innerHtml = `<div class="node-divider-inner style-${divStyle}"><span class="node-divider-line" style="${escape(lineCss)}"></span><span class="node-divider-label"${labelColorAttr}>${escape(label)}</span><span class="node-divider-line" style="${escape(lineCss)}"></span></div>`;
+          } else {
+            innerHtml = `<div class="node-divider-inner style-${divStyle}"><span class="node-divider-line" style="${escape(lineCss)}"></span></div>`;
+          }
         }
-
-        const height = clampSpacerHeight(b.nodeData?.spacerHeight);
-        return `${scenePrefix}<article class="message log-node log-node-spacer" data-node-type="spacer" data-spacer-height="${height}"${dataCh} style="height:${height}px" aria-hidden="true"></article>`;
+        const boxStyleParts: string[] = [];
+        if (panelAttr) boxStyleParts.push(panelAttr);
+        if (h > 0 || isPureSpacer) {
+          boxStyleParts.push(`min-height:${h}${unit}`);
+          boxStyleParts.push(`justify-content:${justify}`);
+          boxStyleParts.push('padding:0');
+        }
+        const boxStyleAttr = boxStyleParts.length
+          ? ` style="${escape(boxStyleParts.join(';'))}"`
+          : '';
+        const posAttr = explicitPos ? ` data-divider-position="${explicitPos}"` : '';
+        const ariaHidden = isPureSpacer ? ' aria-hidden="true"' : '';
+        return `${scenePrefix}<article class="message log-node log-node-divider style-${divStyle}" data-node-type="divider" data-divider-style="${divStyle}"${posAttr} data-spacer-height="${h}" data-spacer-unit="${unit}"${divColor ? ` data-divider-color="${escape(divColor)}"` : ''}${dataCh}${boxStyleAttr}${ariaHidden}>${innerHtml}</article>`;
       }
 
       const fileOriginals = parsedOriginals[b.sourceFileIndex ?? 0] ?? [];
@@ -595,7 +637,7 @@ export function exportLog(
       : '';
 
   const specialNodeCss = hasSpecialNodes
-    ? `.log-node{display:block;grid-template-columns:none}.log-node-image{text-align:center}.node-image-figure{margin:0 auto;display:flex;flex-direction:column;align-items:center;gap:8px}.node-image-img{display:block;max-width:100%;height:auto;border-radius:8px}.node-image-caption{font-size:13px;color:${globalStyle.metaColor};text-align:center;white-space:pre-wrap;overflow-wrap:anywhere}.node-image-missing{padding:16px;border:1px dashed ${globalStyle.dividerColor};border-radius:8px;color:${globalStyle.metaColor};font-size:13px}.log-node-divider{display:flex;align-items:center;gap:12px;border-bottom:0;padding:18px 0}.node-divider-line{flex:1;height:0;min-width:16px}.node-divider-label{font-size:13px;font-weight:600;color:${globalStyle.metaColor};white-space:pre-wrap;text-align:center;flex-shrink:0}.log-node-spacer{display:block;padding:0;margin:0;border-bottom:0}`
+    ? `.log-node{display:block;grid-template-columns:none}.log-node-image{text-align:center}.node-image-figure{margin:0 auto;display:flex;flex-direction:column;align-items:center;gap:8px}.node-image-img{display:block;max-width:100%;height:auto;border-radius:8px}.node-image-caption{font-size:13px;color:${globalStyle.metaColor};text-align:center;white-space:pre-wrap;overflow-wrap:anywhere}.node-image-missing{padding:16px;border:1px dashed ${globalStyle.dividerColor};border-radius:8px;color:${globalStyle.metaColor};font-size:13px}.log-node-divider{display:flex;flex-direction:column;justify-content:center;border-bottom:0;padding:18px 0}.node-divider-inner{width:100%;display:flex;align-items:center;gap:12px}.node-divider-inner.style-none,.node-divider-inner.style-quote,.node-divider-inner.style-bracket{justify-content:center}.node-divider-inner.style-quote{align-items:flex-start;gap:6px}.node-divider-inner.style-quote .node-divider-label{padding-top:8px}.node-divider-quote-mark{font-family:Georgia,"Times New Roman",serif;font-size:38px;line-height:.85;user-select:none;flex-shrink:0}.node-divider-inner.style-bracket{align-items:stretch;gap:12px}.node-divider-inner.style-bracket .node-divider-label{padding:6px 0;align-self:center}.node-divider-bracket{width:9px;align-self:stretch;flex-shrink:0;box-sizing:border-box;border-top:2px solid currentColor;border-bottom:2px solid currentColor}.node-divider-bracket.is-left{border-left:2px solid currentColor}.node-divider-bracket.is-right{border-right:2px solid currentColor}.node-divider-ornament{font-size:13px;line-height:1;flex-shrink:0;user-select:none}.node-divider-line{flex:1;height:0;min-width:16px}.node-divider-label{font-size:13px;font-weight:600;color:${globalStyle.metaColor};white-space:pre-wrap;overflow-wrap:anywhere;text-align:center;max-width:100%;min-width:0;flex-shrink:1}`
     : '';
 
   return `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${escape(p.title)}</title><style>:root{color-scheme:dark;color:${bodyColor};background:${pageBg}}*{box-sizing:border-box}body{min-width:280px;margin:0;background:${pageBg};color:${bodyColor};font-family:${bodyFont}}.message-list{${listGapCss}width:100%;max-width:${globalStyle.containerWidth}px;margin:0 auto;padding:0 24px 48px}${titleStyle}.message{display:grid;grid-template-columns:40px minmax(0,1fr);column-gap:12px;padding:16px 0;border-bottom:1px solid ${globalStyle.dividerColor}}.message.no-avatar{grid-template-columns:minmax(0,1fr);column-gap:0}.message.system{display:block;padding-left:${systemIndent}px;color:${systemColor}}.avatar,.avatar-spacer{width:40px;height:40px}.avatar{display:block;background-repeat:no-repeat;background-size:100% 100%}${avatarCss}.avatar.is-diamond{display:inline-flex;align-items:center;justify-content:center;background:transparent;overflow:visible}.avatar-frame.is-diamond{display:flex;align-items:center;justify-content:center;overflow:hidden;box-sizing:border-box;flex-shrink:0}.avatar-inner{display:block;background-repeat:no-repeat;background-size:cover;background-position:center;flex-shrink:0}.message-header{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px}.speaker{color:var(--speaker-color);font-size:14px;font-weight:bold}.timestamp,.edited,.channel-name{color:${globalStyle.metaColor};font-size:12px}.message-text,.roll-result{font-size:${globalStyle.messageDefaults.fontSize ?? 16}px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}.roll-result{display:block}${specialNodeCss}${sceneTocCss}</style></head><body><main class="message-list"><h1 class="log-title">${escape(p.title)}</h1>${sceneTocHtml}${messages}</main></body></html>`;

@@ -7,6 +7,7 @@ import { resolveImageUrl } from './imagePool';
 import { useImagePool } from './ImagePoolContext';
 import { SearchBar } from './SearchBar';
 import { notifyError } from './Toast';
+import { DIVIDER_POSITION_OPTIONS } from './nodes';
 import {
   addFilterToStyleCard,
   type AvatarShape,
@@ -1549,12 +1550,67 @@ export function StylePanel({
                     <div className="style-prop-field is-color">
                       <span className="field-label">구분선 색상</span>
                       <ColorInput
-                        title="기본 구분선 색상"
+                        title="메시지 사이의 기본 구분선 색상"
                         value={globalDraft.dividerColor}
                         onChange={(dividerColor) =>
                           changeGlobalDraft({ dividerColor: dividerColor || '#262626' })
                         }
                       />
+                    </div>
+
+                    <div className="style-prop-field is-color has-reset">
+                      <span className="field-label">구분선 노드 색상</span>
+                      <div className="style-prop-inline">
+                        <ColorInput
+                          title="구분선 노드의 기본 색상 (미지정 시 전역 구분선 색상 따름)"
+                          value={globalDraft.dividerNodeColor || ''}
+                          onChange={(dividerNodeColor) =>
+                            changeGlobalDraft({
+                              dividerNodeColor: dividerNodeColor || undefined,
+                            })
+                          }
+                        />
+                        {globalDraft.dividerNodeColor && (
+                          <button
+                            type="button"
+                            className="ghost compact-btn"
+                            title="전역 구분선 색상을 따르도록 초기화"
+                            onClick={() =>
+                              changeGlobalDraft({ dividerNodeColor: undefined })
+                            }
+                          >
+                            기본
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="style-prop-field is-align">
+                      <span className="field-label">구분선 노드 위치</span>
+                      <div
+                        className="align-btn-group"
+                        role="group"
+                        aria-label="구분선 노드 기본 위치"
+                      >
+                        {DIVIDER_POSITION_OPTIONS.map((opt) => {
+                          const active =
+                            (globalDraft.dividerNodePosition ?? 'middle') === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              className={`align-btn ${active ? 'is-active' : ''}`}
+                              aria-pressed={active}
+                              title={`여백 기준 ${opt.label}에 기본 배치`}
+                              onClick={() =>
+                                changeGlobalDraft({ dividerNodePosition: opt.value })
+                              }
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 </div>

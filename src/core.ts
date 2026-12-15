@@ -23,15 +23,27 @@ export type Character = {
   faces: { name: string; iconUrl: string }[];
   styleIds?: string[];
 };
-export type NodeType = 'message' | 'image' | 'divider' | 'spacer';
+export type NodeType = 'message' | 'image' | 'divider';
 export type ImageNodeSize = 'small' | 'medium' | 'large' | 'full';
-export type DividerNodeStyle = 'solid' | 'dashed' | 'dotted' | 'double' | 'ornament';
+export type DividerNodeStyle =
+  | 'none'
+  | 'solid'
+  | 'dashed'
+  | 'dotted'
+  | 'double'
+  | 'ornament'
+  | 'quote'
+  | 'bracket';
+export type SpacerUnit = 'px' | 'vh';
+export type DividerPosition = 'top' | 'middle' | 'bottom';
 export type NodeData = {
   imageUrl?: string;
   imageSize?: ImageNodeSize;
   dividerStyle?: DividerNodeStyle;
   dividerColor?: string;
+  dividerPosition?: DividerPosition;
   spacerHeight?: number;
+  spacerUnit?: SpacerUnit;
 };
 export type Block = {
   characterId?: string | null;
@@ -124,19 +136,29 @@ export function validateLogStudioProject(d: any): Project {
     throw Error('프로젝트 구조를 확인해주세요.');
   const migrated = migrateCharacters({ ...d, format: PROJECT_FORMAT });
   migrated.blocks = migrated.blocks.map((b) => {
+    const rawType = (b as { nodeType?: string }).nodeType;
     const nodeType = getNodeType(b);
     if (nodeType === 'message') {
       if (!b.nodeType && !b.nodeData) return b;
       const { nodeType: _nt, nodeData: _nd, ...rest } = b;
       return rest;
     }
+    const rawData =
+      rawType === 'spacer'
+        ? {
+            dividerStyle: 'none',
+            dividerPosition: 'middle',
+            spacerUnit: 'px',
+            spacerHeight: b.nodeData?.spacerHeight ?? 48,
+          }
+        : b.nodeData;
     return {
       ...b,
       characterId: null,
       speaker: b.speaker ?? '',
       sourceType: '',
       nodeType,
-      nodeData: normalizeNodeData(nodeType, b.nodeData),
+      nodeData: normalizeNodeData(nodeType, rawData),
     };
   });
   if (Array.isArray(d.scenes)) {
@@ -270,27 +292,34 @@ export function parse(raw: string, name: string): Project {
       throw Error(`${i + 1}번째 메시지 형식을 확인해주세요. 원본은 변경되지 않았습니다.`);
 
     if (isSpecialType) {
-      const nodeType = m.type as Exclude<NodeType, 'message'>;
+      const isLegacySpacer = m.type === 'spacer';
+      const nodeType: Exclude<NodeType, 'message'> =
+        m.type === 'image' ? 'image' : 'divider';
       const channel = typeof m.channelName === 'string' ? m.channelName.trim() : '';
-      const text =
-        nodeType === 'spacer'
-          ? ''
-          : typeof m.caption === 'string'
-            ? m.caption
-            : (m.text ?? '');
+      const text = isLegacySpacer
+        ? ''
+        : typeof m.caption === 'string'
+          ? m.caption
+          : (m.text ?? '');
       const rawData =
         nodeType === 'image'
           ? {
               imageUrl: resolveImageRefOrUrl(m.imageRef, m.imageUrl),
               imageSize: m.imageSize,
             }
-          : nodeType === 'divider'
+          : isLegacySpacer
             ? {
-                dividerStyle: m.dividerStyle,
-                dividerColor: m.dividerColor,
+                dividerStyle: 'none',
+                dividerPosition: 'middle',
+                spacerUnit: 'px',
+                spacerHeight: m.spacerHeight ?? 48,
               }
             : {
+                dividerStyle: m.dividerStyle,
+                dividerColor: m.dividerColor,
+                dividerPosition: m.dividerPosition,
                 spacerHeight: m.spacerHeight,
+                spacerUnit: m.spacerUnit,
               };
       return {
         id: crypto.randomUUID(),

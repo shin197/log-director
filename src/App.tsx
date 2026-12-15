@@ -1763,6 +1763,9 @@ function App() {
                           }
                           styleCards={p.styles?.cards ?? []}
                           dividerColor={p.styles?.global.dividerColor}
+                          dividerNodeColor={p.styles?.global.dividerNodeColor}
+                          dividerNodePosition={p.styles?.global.dividerNodePosition}
+                          metaColor={p.styles?.global.metaColor}
                           onJump={
                             !bulkEdit && searchActive && query.trim()
                               ? () => jumpToMessage(b.id)

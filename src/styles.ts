@@ -1,4 +1,4 @@
-import type { Block, Character, Project, Scene } from './core.ts';
+import type { Block, Character, DividerPosition, Project, Scene } from './core.ts';
 import {
   compileQuery,
   createStyleCardMatcher,
@@ -56,6 +56,8 @@ export type GlobalStyleConfig = {
   titleAlign: 'left' | 'center';
   metaColor: string;
   dividerColor: string;
+  dividerNodeColor?: string;
+  dividerNodePosition?: DividerPosition;
   systemTextColor: string;
   messageDefaults: MessageStyleProps;
   systemDefaults: MessageStyleProps;
@@ -102,6 +104,7 @@ export function defaultGlobalStyle(): GlobalStyleConfig {
     titleAlign: 'left',
     metaColor: '#888888',
     dividerColor: '#262626',
+    dividerNodePosition: 'middle',
     systemTextColor: '#888888',
     messageDefaults: {},
     systemDefaults: {},
@@ -338,6 +341,15 @@ export function normalizeProjectStyles(raw: any): ProjectStyles | undefined {
       typeof g.dividerColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(g.dividerColor)
         ? g.dividerColor.toUpperCase()
         : defGlobal.dividerColor,
+    ...(typeof g.dividerNodeColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(g.dividerNodeColor)
+      ? { dividerNodeColor: g.dividerNodeColor.toUpperCase() }
+      : {}),
+    dividerNodePosition:
+      g.dividerNodePosition === 'top' ||
+      g.dividerNodePosition === 'middle' ||
+      g.dividerNodePosition === 'bottom'
+        ? g.dividerNodePosition
+        : defGlobal.dividerNodePosition,
     systemTextColor: systemDefaults.textColor ?? rawSystemTextColor,
     messageDefaults: normalizeMessageStyleProps(g.messageDefaults),
     systemDefaults,

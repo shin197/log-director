@@ -1,9 +1,11 @@
 import type {
   Block,
   DividerNodeStyle,
+  DividerPosition,
   ImageNodeSize,
   NodeData,
   NodeType,
+  SpacerUnit,
 } from './core.ts';
 
 export type NodeTypeMeta = {
@@ -16,8 +18,7 @@ export type NodeTypeMeta = {
 export const NODE_TYPES: NodeTypeMeta[] = [
   { type: 'message', label: '대사', icon: '💬', title: '일반/시스템 메시지 작성' },
   { type: 'image', label: '이미지', icon: '🖼', title: '로그 중간에 이미지 삽입' },
-  { type: 'divider', label: '구분선', icon: '―', title: '장면·시간 전환 구분선 삽입' },
-  { type: 'spacer', label: '여백', icon: '↕', title: '세로 간격(여백) 삽입' },
+  { type: 'divider', label: '구분선', icon: '―', title: '구분선·여백·전환 문구 삽입' },
 ];
 
 export const IMAGE_SIZE_OPTIONS: { value: ImageNodeSize; label: string; maxWidth: string }[] = [
@@ -28,32 +29,54 @@ export const IMAGE_SIZE_OPTIONS: { value: ImageNodeSize; label: string; maxWidth
 ];
 
 export const DIVIDER_STYLE_OPTIONS: { value: DividerNodeStyle; label: string }[] = [
+  { value: 'none', label: '없음 (여백·문구만)' },
   { value: 'solid', label: '실선 (───)' },
   { value: 'dashed', label: '점선 (- - -)' },
   { value: 'dotted', label: '촘촘한 점선 (···)' },
   { value: 'double', label: '이중선 (═══)' },
   { value: 'ornament', label: '장식 (─ ✦ ─)' },
+  { value: 'quote', label: '인용구 (“ ”)' },
+  { value: 'bracket', label: '대괄호 ([ ])' },
+];
+
+export const DIVIDER_POSITION_OPTIONS: { value: DividerPosition; label: string }[] = [
+  { value: 'top', label: '상' },
+  { value: 'middle', label: '중' },
+  { value: 'bottom', label: '하' },
 ];
 
 export const DEFAULT_SPACER_HEIGHT = 48;
-export const MIN_SPACER_HEIGHT = 8;
-export const MAX_SPACER_HEIGHT = 400;
-export const SPACER_HEIGHT_PRESETS = [16, 32, 48, 80, 120];
+export const MIN_SPACER_HEIGHT = 0;
+export const MAX_SPACER_HEIGHT_PX = 400;
+export const MAX_SPACER_HEIGHT_VH = 100;
 
-export function getNodeType(block?: Pick<Block, 'nodeType'> | null): NodeType {
+export function getNodeType(
+  block?: { nodeType?: string } | null,
+): NodeType {
   const t = block?.nodeType;
-  if (t === 'image' || t === 'divider' || t === 'spacer') return t;
+  if (t === 'image') return 'image';
+  if (t === 'divider' || t === 'spacer') return 'divider';
   return 'message';
 }
 
-export function isSpecialNode(block?: Pick<Block, 'nodeType'> | null): boolean {
+export function isSpecialNode(
+  block?: { nodeType?: string } | null,
+): boolean {
   return getNodeType(block) !== 'message';
 }
 
-export function clampSpacerHeight(raw: unknown): number {
+export function normalizeSpacerUnit(raw: unknown): SpacerUnit {
+  return raw === 'vh' ? 'vh' : 'px';
+}
+
+export function getMaxSpacerHeight(unit: SpacerUnit): number {
+  return unit === 'vh' ? MAX_SPACER_HEIGHT_VH : MAX_SPACER_HEIGHT_PX;
+}
+
+export function clampSpacerHeight(raw: unknown, unit: SpacerUnit = 'px'): number {
   const num = typeof raw === 'number' ? raw : Number(raw);
-  if (!Number.isFinite(num)) return DEFAULT_SPACER_HEIGHT;
-  return Math.min(MAX_SPACER_HEIGHT, Math.max(MIN_SPACER_HEIGHT, Math.round(num)));
+  if (!Number.isFinite(num)) return 0;
+  return Math.min(getMaxSpacerHeight(unit), Math.max(MIN_SPACER_HEIGHT, Math.round(num)));
 }
 
 export function normalizeImageSize(raw: unknown): ImageNodeSize {
@@ -65,15 +88,48 @@ export function normalizeImageSize(raw: unknown): ImageNodeSize {
 
 export function normalizeDividerStyle(raw: unknown): DividerNodeStyle {
   if (
+    raw === 'none' ||
     raw === 'solid' ||
     raw === 'dashed' ||
     raw === 'dotted' ||
     raw === 'double' ||
-    raw === 'ornament'
+    raw === 'ornament' ||
+    raw === 'quote' ||
+    raw === 'bracket'
   ) {
     return raw;
   }
   return 'solid';
+}
+
+export function normalizeOptionalDividerPosition(
+  raw: unknown,
+): DividerPosition | undefined {
+  if (raw === 'top' || raw === 'middle' || raw === 'bottom') {
+    return raw;
+  }
+  return undefined;
+}
+
+export function normalizeDividerPosition(raw: unknown): DividerPosition {
+  return normalizeOptionalDividerPosition(raw) ?? 'middle';
+}
+
+export function formatSpacerUnitLabel(unit?: SpacerUnit): string {
+  return normalizeSpacerUnit(unit) === 'vh' ? '%' : 'px';
+}
+
+export function formatSpacerDisplay(height?: number, unit?: SpacerUnit): string {
+  const u = normalizeSpacerUnit(unit);
+  const h = clampSpacerHeight(height, u);
+  return `${h}${formatSpacerUnitLabel(u)}`;
+}
+
+export function getDividerJustifyCss(position?: DividerPosition): string {
+  const pos = normalizeDividerPosition(position);
+  if (pos === 'top') return 'flex-start';
+  if (pos === 'bottom') return 'flex-end';
+  return 'center';
 }
 
 export function normalizeNodeData(
@@ -90,17 +146,43 @@ export function normalizeNodeData(
       imageSize,
     };
   }
-  if (nodeType === 'divider') {
-    const dividerStyle = normalizeDividerStyle(obj.dividerStyle);
-    const dividerColor =
-      typeof obj.dividerColor === 'string' ? obj.dividerColor.trim() : '';
-    return {
-      dividerStyle,
-      ...(dividerColor ? { dividerColor } : {}),
-    };
-  }
+  const spacerUnit = normalizeSpacerUnit(obj.spacerUnit);
+  const dividerStyle = normalizeDividerStyle(obj.dividerStyle);
+  const dividerPosition = normalizeOptionalDividerPosition(obj.dividerPosition);
+  const dividerColor =
+    typeof obj.dividerColor === 'string' ? obj.dividerColor.trim() : '';
+  const spacerHeight = clampSpacerHeight(obj.spacerHeight ?? 0, spacerUnit);
   return {
-    spacerHeight: clampSpacerHeight(obj.spacerHeight),
+    dividerStyle,
+    ...(dividerColor ? { dividerColor } : {}),
+    ...(dividerPosition ? { dividerPosition } : {}),
+    spacerHeight,
+    spacerUnit,
+  };
+}
+
+export function hasDividerCustomOverride(data?: NodeData | null): boolean {
+  return Boolean(data?.dividerColor?.trim() || data?.dividerPosition);
+}
+
+export function enableDividerCustomOverride(
+  data: NodeData | undefined,
+  defaults: { color?: string; position?: DividerPosition },
+): NodeData {
+  const base = normalizeNodeData('divider', data) ?? {};
+  return {
+    ...base,
+    dividerColor: base.dividerColor?.trim() || defaults.color?.trim() || '#262626',
+    dividerPosition: base.dividerPosition ?? normalizeDividerPosition(defaults.position),
+  };
+}
+
+export function clearDividerCustomOverride(data: NodeData | undefined): NodeData {
+  const { dividerColor: _c, dividerPosition: _p, ...rest } = data ?? {};
+  return normalizeNodeData('divider', rest) ?? {
+    dividerStyle: 'solid',
+    spacerHeight: 0,
+    spacerUnit: 'px',
   };
 }
 
@@ -118,7 +200,7 @@ export function createNodeBlock(
     characterId: null,
     speaker: '',
     sourceType: '',
-    text: nodeType === 'spacer' ? '' : (params.text ?? '').trim(),
+    text: (params.text ?? '').trim(),
     diceResult: '',
     timestamp: '',
     channel: params.channel ?? '',
@@ -145,12 +227,15 @@ export function getNodeSummaryLabel(b: Block): string {
     return caption ? `[이미지] ${caption}` : '[이미지 노드]';
   }
   if (type === 'divider') {
+    const style = normalizeDividerStyle(b.nodeData?.dividerStyle);
+    const unit = normalizeSpacerUnit(b.nodeData?.spacerUnit);
+    const h = clampSpacerHeight(b.nodeData?.spacerHeight, unit);
     const label = b.text.trim();
-    return label ? `[구분선] ${label}` : '[구분선]';
-  }
-  if (type === 'spacer') {
-    const h = clampSpacerHeight(b.nodeData?.spacerHeight);
-    return `[여백 ${h}px]`;
+    if (style === 'none' && !label) {
+      return `[구분선 · 여백 ${formatSpacerDisplay(h, unit)}]`;
+    }
+    const base = label ? `[구분선] ${label}` : '[구분선]';
+    return h > 0 ? `${base} (여백 ${formatSpacerDisplay(h, unit)})` : base;
   }
   return b.text || b.diceResult || '(빈 메시지)';
 }

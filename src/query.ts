@@ -515,8 +515,11 @@ export function compileQuery(
           match = (b) => !isSystemBlock(b) && !isSpecialNode(b) && !b.characterId;
         } else if (value === 'node') {
           match = (b) => isSpecialNode(b);
-        } else if (value === 'image' || value === 'divider' || value === 'spacer') {
+        } else if (value === 'image' || value === 'divider') {
           match = (b) => getNodeType(b) === value;
+        } else if (value === 'spacer') {
+          match = (b) =>
+            getNodeType(b) === 'divider' && b.nodeData?.dividerStyle === 'none';
         } else {
           throw Error(`알 수 없는 is 조건: ${value}`);
         }
