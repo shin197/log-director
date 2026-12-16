@@ -44,6 +44,7 @@ import {
 } from './scenes';
 import { SceneSidebar } from './SceneSidebar';
 import { TimelineScrollbarOverlay } from './TimelineScrollbarOverlay';
+import { estimateBlockHeight } from './scrollbarOverview';
 import { SYSTEM_CHARACTER_ID } from './systemCharacter';
 import {
   createSlotFromBlock,
@@ -315,6 +316,7 @@ function App() {
   }, [jumpOpen]);
 
   const virtualBuffer = p.display?.virtualBuffer ?? 25;
+  const showScrollbarOverlay = p.display?.showScrollbarOverlay ?? true;
 
   const {
     scrollerRef,
@@ -322,12 +324,16 @@ function App() {
     endIndex,
     offsetTop,
     offsetBottom,
+    totalHeight,
+    positions,
+    scrollTop,
+    viewportHeight,
     measureElement,
     scrollToIndex,
   } = useVirtualScroll({
     items: visible,
     getItemKey: (b) => b.id,
-    estimateHeight: 74,
+    estimateHeight: estimateBlockHeight,
     overscan: virtualBuffer,
     enabled: true,
   });
@@ -1771,7 +1777,7 @@ function App() {
               <div className="log-scroll-wrapper">
                 <div
                   ref={scrollerRef}
-                  className={applyStylesInEditor ? 'log-scroll is-styled' : 'log-scroll'}
+                  className={`log-scroll${applyStylesInEditor ? ' is-styled' : ''}${showScrollbarOverlay ? ' has-custom-scrollbar' : ''}`}
                   style={
                     editorGlobalStyle
                       ? ({
@@ -1979,10 +1985,14 @@ function App() {
                   </div>
                 </div>
 
-                {(p.display?.showScrollbarOverlay ?? true) && (
+                {showScrollbarOverlay && (
                   <TimelineScrollbarOverlay
                     items={visible}
                     scrollerRef={scrollerRef}
+                    positions={positions}
+                    totalHeight={totalHeight}
+                    scrollTop={scrollTop}
+                    viewportHeight={viewportHeight}
                     scenes={p.scenes}
                     selectedIds={bulkEdit ? bulkEdit.selectedIds : selected}
                     searchMatchPredicate={searchMatchPredicate}

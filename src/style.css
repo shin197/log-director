@@ -81,22 +81,60 @@ body {
   overflow: hidden;
 }
 
-/* 1. 타임라인(.log-scroll) 전용 스크롤바 너비 지정 (원하는 크기로 설정, 예: 14px) */
-.log-scroll::-webkit-scrollbar {
+/* 1. 커스텀 스크롤바 오버레이 사용 시 네이티브 스크롤바 숨김 및 우측 여백 확보 */
+.log-scroll.has-custom-scrollbar {
+  scrollbar-width: none;
+  padding-right: 26px;
+}
+
+.log-scroll.has-custom-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.log-scroll:not(.has-custom-scrollbar)::-webkit-scrollbar {
   width: 16px;
 }
 
-/* 2. 오버레이 트랙 너비를 스크롤바와 동일하게 맞춤 */
+/* 2. 오버레이 트랙 너비와 커스텀 썸(뷰포트 표시) */
 .scrollbar-marker-track {
   position: absolute;
   top: 0;
   right: 0;
   bottom: 0;
   width: 16px;
-  /* 8px -> 스크롤바 너비와 동일하게 변경 */
   pointer-events: none;
   z-index: 5;
   overflow: hidden;
+}
+
+.scrollbar-marker-track.is-interactive {
+  pointer-events: auto;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.02);
+  transition: background-color 0.12s ease;
+}
+
+.scrollbar-marker-track.is-interactive:hover,
+.scrollbar-marker-track.is-dragging {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.scrollbar-thumb {
+  position: absolute;
+  top: 0;
+  left: 0px;
+  right: 0px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.34);
+  z-index: 1;
+  transition:
+    background-color 0.1s ease,
+    border-color 0.1s ease;
+}
+
+.scrollbar-marker-track:hover .scrollbar-thumb,
+.scrollbar-marker-track.is-dragging .scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.5);
 }
 
 .scrollbar-marker {
@@ -109,26 +147,23 @@ body {
 
 /* 1. Search Matches: translucent green band */
 .scrollbar-marker.marker-search {
-  background: rgba(34, 197, 94, 0.30);
+  background: rgba(34, 197, 94, 0.42);
   box-shadow: 0 0 1px rgba(0, 0, 0, 0.4);
-  z-index: 1;
+  z-index: 2;
 }
 
 /* 2. Selected Messages: translucent blue band */
 .scrollbar-marker.marker-selected {
-  background: rgba(59, 130, 246, 0.30);
-  /* box-shadow: 0 0 1px rgba(0, 0, 0, 0.4); */
-  z-index: 2;
+  background: rgba(59, 130, 246, 0.58);
+  z-index: 3;
 }
 
 /* 3. Scene Bookmarks: bright yellow tick */
 .scrollbar-marker.marker-scene {
-  background: rgba(250, 204, 21, 0.5);
-  /* #facc15; */
+  background: rgba(250, 204, 21, 0.8);
   height: 3px;
   transform: translateY(-50%);
-  /* box-shadow: 0 0 2px rgba(0, 0, 0, 0.8), 0 0 1px #eab308; */
-  z-index: 3;
+  z-index: 4;
 }
 
 /* Base controls */

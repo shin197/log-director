@@ -3,7 +3,7 @@ import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } fr
 export type UseVirtualScrollOptions<T> = {
   items: T[];
   getItemKey: (item: T, index: number) => string;
-  estimateHeight?: number;
+  estimateHeight?: number | ((item: T, index: number) => number);
   overscan?: number;
   enabled?: boolean;
 };
@@ -16,6 +16,8 @@ export type VirtualScrollResult = {
   offsetBottom: number;
   totalHeight: number;
   positions: Float64Array;
+  scrollTop: number;
+  viewportHeight: number;
   isVirtual: boolean;
   measureElement: (node: HTMLElement | null) => void;
   scrollToIndex: (index: number, align?: 'start' | 'center' | 'end' | 'auto') => void;
@@ -183,8 +185,11 @@ export function useVirtualScroll<T>({
     const map = heightsRef.current;
     for (let i = 0; i < count; i++) {
       pos[i] = sum;
-      const key = getItemKey(items[i], i);
-      const h = map.get(key) ?? estimateHeight;
+      const item = items[i];
+      const key = getItemKey(item, i);
+      const fallback =
+        typeof estimateHeight === 'function' ? estimateHeight(item, i) : estimateHeight;
+      const h = map.get(key) ?? fallback;
       sum += h;
     }
     pos[count] = sum;
@@ -220,7 +225,11 @@ export function useVirtualScroll<T>({
       const scroller = scrollerRef.current;
       if (!scroller || index < 0 || index >= items.length) return;
       const itemTop = positions[index] ?? 0;
-      const itemHeight = (positions[index + 1] ?? (itemTop + estimateHeight)) - itemTop;
+      const fallbackH =
+        typeof estimateHeight === 'function'
+          ? estimateHeight(items[index], index)
+          : estimateHeight;
+      const itemHeight = (positions[index + 1] ?? itemTop + fallbackH) - itemTop;
       const clientH = scroller.clientHeight || 800;
       const currentScroll = scroller.scrollTop;
 
@@ -242,7 +251,7 @@ export function useVirtualScroll<T>({
       scroller.scrollTop = Math.max(0, targetScroll);
       setScrollTop(scroller.scrollTop);
     },
-    [items.length, positions, estimateHeight],
+    [items, positions, estimateHeight],
   );
 
   const scrollToKey = useCallback(
@@ -261,6 +270,8 @@ export function useVirtualScroll<T>({
     offsetBottom,
     totalHeight,
     positions,
+    scrollTop,
+    viewportHeight,
     isVirtual: enabled,
     measureElement,
     scrollToIndex,

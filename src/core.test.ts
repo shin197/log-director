@@ -32,9 +32,13 @@ import {
   toStoredColorValue,
 } from './color.ts';
 import {
+  collapsePositionRanges,
   collapseToRanges,
   computeThumbHeight,
+  computeViewportThumbLayout,
+  estimateBlockHeight,
   getMarkerBoundsPercent,
+  getPositionMarkerBoundsPercent,
 } from './scrollbarOverview.ts';
 import {
   createSlotFromBlock,
@@ -2488,6 +2492,66 @@ test('스크롤바 오버레이 연속 인덱스 구간 병합(collapseToRanges)
       { start: 10, end: 10 },
     ],
   );
+
+  // 픽셀 누적 높이 기반 마커 좌표 및 뷰포트 썸 정합성 검증
+  // 불균일한 높이: [50, 350, 100, 500] -> 총 아이템 1000 + 패딩 38 = 1038px
+  const positions = new Float64Array([0, 50, 400, 500, 1000]);
+  const contentHeight = 1038;
+  const b1 = getPositionMarkerBoundsPercent(1, 1, positions, contentHeight, 14);
+  assert.ok(Math.abs(b1.topPercent - (64 / 1038) * 100) < 0.001);
+  assert.ok(Math.abs(b1.heightPercent - (350 / 1038) * 100) < 0.001);
+
+  assert.deepEqual(
+    collapsePositionRanges([0, 1, 3], positions, {
+      contentHeightPx: 10000,
+      topPaddingPx: 14,
+      trackHeightPx: 100,
+      minMarkerPx: 2,
+    }),
+    [
+      { start: 0, end: 1 }, // 0 top=0.14px, bottom=max(2.14, 0.64)=2.14px; 1 top=0.64px <= 2.14px -> 병합
+      { start: 3, end: 3 }, // 3 top=5.14px > 4.14px -> 분리
+    ],
+  );
+
+  // 뷰포트 썸 내부에 현재 화면에 보이는 아이템 마커가 항상 포함되는지 확인
+  const longContentHeight = 20000;
+  const longPositions = new Float64Array([0, 5000, 10000, 10200, 15000, 20000]);
+  const viewportH = 500;
+  const trackH = 500;
+  const scrollTop = 9950; // 인덱스 2(10000~10200)가 화면 중앙에 보임
+  const thumb = computeViewportThumbLayout(scrollTop, viewportH, longContentHeight, trackH, 18);
+  assert.equal(thumb.visible, true);
+  assert.equal(thumb.heightPx, 18);
+  const visBounds = getPositionMarkerBoundsPercent(2, 2, longPositions, longContentHeight, 0);
+  const visTopPx = (visBounds.topPercent / 100) * trackH;
+  const visBottomPx = visTopPx + (visBounds.heightPercent / 100) * trackH;
+  assert.ok(visTopPx >= thumb.topPx);
+  assert.ok(visBottomPx <= thumb.topPx + thumb.heightPx);
+
+  // 블록 높이 초기 추정치 (긴 텍스트/이미지/구분선은 기본치보다 크게 추정)
+  const shortMsgHeight = estimateBlockHeight({
+    id: 'h1',
+    speaker: 'A',
+    text: '짧은 대사',
+    diceResult: '',
+  });
+  const longMsgHeight = estimateBlockHeight({
+    id: 'h2',
+    speaker: 'A',
+    text: '줄1\n줄2\n줄3\n줄4\n줄5',
+    diceResult: '성공',
+  });
+  const tallSpacerHeight = estimateBlockHeight({
+    id: 'h3',
+    speaker: '',
+    text: '',
+    diceResult: '',
+    nodeType: 'divider',
+    nodeData: { dividerStyle: 'none', spacerHeight: 300, spacerUnit: 'px' },
+  });
+  assert.ok(longMsgHeight > shortMsgHeight);
+  assert.ok(tallSpacerHeight >= 300);
 });
 
 test('설정 탭 신규 옵션: 병합 구분자, 미사용 이미지 통계·정리, 스타일 프리셋 왕복 및 원본 제외 저장', () => {
