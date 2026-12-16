@@ -105,8 +105,12 @@ export function MessageBlock({
   onEyedrop,
   scene,
   section,
-  isSectionStart,
-  isSectionEnd,
+  sectionMessageCount,
+  showSectionStartHandle,
+  showSectionEndHandle,
+  collapsedSectionSummary,
+  onToggleSectionCollapse,
+  onSectionHandleDrop,
   onBookmark,
   itemRef,
   lineNumber,
@@ -124,8 +128,19 @@ export function MessageBlock({
   onEyedrop?: () => void;
   scene?: Scene;
   section?: Section;
-  isSectionStart?: boolean;
-  isSectionEnd?: boolean;
+  sectionMessageCount?: number;
+  showSectionStartHandle?: boolean;
+  showSectionEndHandle?: boolean;
+  collapsedSectionSummary?: {
+    section: Section;
+    totalCount: number;
+    filteredCount: number;
+  };
+  onToggleSectionCollapse?: (sectionId: string) => void;
+  onSectionHandleDrop?: (
+    payload: { sectionId: string; edge: 'start' | 'end' },
+    after: boolean,
+  ) => void;
   onBookmark?: () => void;
   itemRef?: (node: HTMLElement | null) => void;
   lineNumber?: number;
@@ -324,11 +339,200 @@ export function MessageBlock({
       : rawPanelStyle
     : undefined;
 
-  return (
+  const handleDropEvent = (e: React.DragEvent, dropAfter: boolean) => {
+    if (bulkDisabled || cutMode) return;
+    e.preventDefault();
+    setOver('');
+    const handleRaw = e.dataTransfer.getData('text/log-section-handle');
+    if (handleRaw) {
+      try {
+        const parsed = JSON.parse(handleRaw) as {
+          sectionId?: string;
+          edge?: 'start' | 'end';
+        };
+        if (
+          parsed &&
+          typeof parsed.sectionId === 'string' &&
+          (parsed.edge === 'start' || parsed.edge === 'end')
+        ) {
+          onSectionHandleDrop?.(
+            { sectionId: parsed.sectionId, edge: parsed.edge },
+            dropAfter,
+          );
+          return;
+        }
+      } catch {
+        // Ignore malformed payload
+      }
+    }
+    const draggedBlockId = e.dataTransfer.getData('text/log-block');
+    if (draggedBlockId) {
+      drop(draggedBlockId, dropAfter);
+    }
+  };
+
+  if (collapsedSectionSummary && !isEditing) {
+    const cSec = collapsedSectionSummary.section;
+    const previewSnippet = (
+      specialNode
+        ? getNodeSummaryLabel(b)
+        : b.text || b.diceResult || '빈 메시지'
+    ).replace(/\s+/g, ' ');
+
+    return (
+      <div
+        ref={itemRef}
+        data-message-id={b.id}
+        tabIndex={0}
+        aria-label={`${cSec.name || '섹션'} (접힌 섹션, ${collapsedSectionSummary.totalCount}개 메시지)`}
+        className={`log-message section-collapsed-card ${selected ? 'selected' : ''} ${scene ? 'has-scene' : ''} ${cut ? 'is-cut' : ''} ${bulkTarget ? 'bulk-target' : ''} ${dropClass}`}
+        draggable={!bulkDisabled && !cutMode}
+        onDragStart={(e) => {
+          if (bulkDisabled || cutMode) return;
+          e.dataTransfer.setData('text/log-block', b.id);
+          e.dataTransfer.effectAllowed = 'move';
+        }}
+        onDragOver={(e) => {
+          if (bulkDisabled || cutMode) return;
+          e.preventDefault();
+          setOver(
+            e.clientY <
+              e.currentTarget.getBoundingClientRect().top +
+                e.currentTarget.clientHeight / 2
+              ? 'drop-before'
+              : 'drop-after',
+          );
+        }}
+        onDragLeave={() => setOver('')}
+        onDrop={(e) => handleDropEvent(e, over === 'drop-after')}
+        onDragEnd={() => setOver('')}
+        onMouseMove={(e) => {
+          if (!cutMode || !onPasteHover) return;
+          if ((e.target as HTMLElement).closest('.paste-indicator')) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          onPasteHover(e.clientY >= rect.top + rect.height / 2);
+        }}
+        onClick={(e) => {
+          if (
+            bulkDisabled ||
+            (e.target as HTMLElement).closest('button,[role="button"]')
+          ) {
+            return;
+          }
+          if (e.detail === 1) {
+            toggle({ ctrlKey: e.ctrlKey || e.metaKey, shiftKey: e.shiftKey });
+          }
+        }}
+        onDoubleClick={(e) => {
+          if (
+            bulkDisabled ||
+            cutMode ||
+            (e.target as HTMLElement).closest('button,[role="button"]')
+          ) {
+            return;
+          }
+          onToggleSectionCollapse?.(cSec.id);
+        }}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget || bulkDisabled) return;
+          if (e.key === ' ') {
+            e.preventDefault();
+            toggle({ ctrlKey: e.ctrlKey || e.metaKey, shiftKey: e.shiftKey });
+          } else if (
+            !cutMode &&
+            e.key === 'Enter' &&
+            !e.ctrlKey &&
+            !e.shiftKey &&
+            !e.altKey
+          ) {
+            e.preventDefault();
+            onToggleSectionCollapse?.(cSec.id);
+          }
+        }}
+      >
+        {pasteIndicator && onPasteHere && (
+          <div
+            className={`paste-indicator ${pasteIndicator}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onPasteHere(pasteIndicator === 'after');
+            }}
+          >
+            <button
+              type="button"
+              className="paste-here-btn primary compact-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                onPasteHere(pasteIndicator === 'after');
+              }}
+            >
+              이 곳에 붙여넣기
+            </button>
+          </div>
+        )}
+        <span className="section-boundary-line" aria-hidden="true" />
+        <div className="section-collapsed-inner">
+          <span
+            role="button"
+            tabIndex={0}
+            className="section-boundary-pill is-collapsed"
+            title="클릭하여 섹션 펼치기 (더블클릭 / Enter)"
+            aria-expanded={false}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSectionCollapse?.(cSec.id);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.stopPropagation();
+                onToggleSectionCollapse?.(cSec.id);
+              }
+            }}
+          >
+            <span className="section-boundary-chevron" aria-hidden="true">
+              ▸
+            </span>
+            <span className="section-boundary-label">
+              § {cSec.name || '섹션'}
+            </span>
+            <span className="section-boundary-count">
+              {collapsedSectionSummary.totalCount}개 접힘
+            </span>
+          </span>
+          <span className="section-collapsed-preview">{previewSnippet}</span>
+        </div>
+        <span className="section-boundary-line" aria-hidden="true" />
+        {!cutMode && onBookmark && scene && (
+          <div className="message-hover-actions">
+            <button
+              type="button"
+              className="message-bookmark-trigger is-bookmarked"
+              title={`장면 북마크 편집 (${scene.name || '장면'})`}
+              aria-label="장면 북마크 편집"
+              aria-pressed={true}
+              onClick={(e) => {
+                e.stopPropagation();
+                onBookmark();
+              }}
+            >
+              <BookmarkRibbon className="message-bookmark-ribbon">★</BookmarkRibbon>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const hasStartHandle = Boolean(showSectionStartHandle && section && !isEditing);
+  const hasEndHandle = Boolean(showSectionEndHandle && section && !isEditing);
+  const needsSlotWrap = hasStartHandle || hasEndHandle;
+
+  const articleElement = (
     <article
-      ref={itemRef}
-      data-message-id={b.id}
-      className={`log-message ${isSystem ? 'system' : ''} ${specialNode ? `log-node log-node-${nodeType}` : ''} ${hideAvatar ? 'no-avatar' : ''} ${selected ? 'selected' : ''} ${scene ? 'has-scene' : ''} ${section ? 'in-section' : ''} ${isSectionStart ? 'is-section-start' : ''} ${isSectionEnd ? 'is-section-end' : ''} ${cut ? 'is-cut' : ''} ${isEditing ? 'editing' : ''} ${isBulk ? 'bulk-rep' : ''} ${bulkTarget ? 'bulk-target' : ''} ${onJump ? 'has-jump' : ''} ${searchMatch ? 'search-match' : ''} ${dropClass}`}
+      ref={needsSlotWrap ? undefined : itemRef}
+      data-message-id={needsSlotWrap ? undefined : b.id}
+      className={`log-message ${isSystem ? 'system' : ''} ${specialNode ? `log-node log-node-${nodeType}` : ''} ${hideAvatar ? 'no-avatar' : ''} ${selected ? 'selected' : ''} ${scene ? 'has-scene' : ''} ${section ? 'in-section' : ''} ${hasStartHandle ? 'is-section-start' : ''} ${hasEndHandle ? 'is-section-end' : ''} ${cut ? 'is-cut' : ''} ${isEditing ? 'editing' : ''} ${isBulk ? 'bulk-rep' : ''} ${bulkTarget ? 'bulk-target' : ''} ${onJump ? 'has-jump' : ''} ${searchMatch ? 'search-match' : ''} ${dropClass}`}
       style={articlePanelStyle}
       draggable={!isEditing && !bulkDisabled && !cutMode}
       onDragStart={(e) => {
@@ -347,12 +551,7 @@ export function MessageBlock({
         );
       }}
       onDragLeave={() => setOver('')}
-      onDrop={(e) => {
-        if (bulkDisabled || cutMode) return;
-        e.preventDefault();
-        drop(e.dataTransfer.getData('text/log-block'), over === 'drop-after');
-        setOver('');
-      }}
+      onDrop={(e) => handleDropEvent(e, over === 'drop-after')}
       onDragEnd={() => setOver('')}
       onMouseMove={(e) => {
         if (!cutMode || !onPasteHover) return;
@@ -1399,14 +1598,6 @@ export function MessageBlock({
           )}
         </div>
       )}
-      {isSectionStart && section && !isEditing && !bulkDisabled && (
-        <span
-          className="message-section-tag"
-          title={`섹션 시작: ${section.name || '섹션'}`}
-        >
-          § {section.name || '섹션'}
-        </span>
-      )}
       {lineNumber !== undefined && !isEditing && !bulkDisabled && (
         <span
           className="message-index-badge"
@@ -1417,5 +1608,102 @@ export function MessageBlock({
         </span>
       )}
     </article>
+  );
+
+  if (!needsSlotWrap) {
+    return articleElement;
+  }
+
+  return (
+    <div ref={itemRef} data-message-id={b.id} className="log-message-slot">
+      {hasStartHandle && section && (
+        <div
+          className="section-boundary-handle is-start"
+          draggable={!cutMode && !bulkDisabled}
+          title="드래그하여 섹션 시작 위치 조절"
+          onDragStart={(e) => {
+            if (cutMode || bulkDisabled) return;
+            e.stopPropagation();
+            e.dataTransfer.setData(
+              'text/log-section-handle',
+              JSON.stringify({ sectionId: section.id, edge: 'start' }),
+            );
+            e.dataTransfer.effectAllowed = 'move';
+          }}
+          onDragOver={(e) => {
+            if (bulkDisabled || cutMode) return;
+            e.preventDefault();
+            setOver('drop-before');
+          }}
+          onDragLeave={() => setOver('')}
+          onDrop={(e) => handleDropEvent(e, false)}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
+          <span className="section-boundary-line" aria-hidden="true" />
+          <span
+            role="button"
+            tabIndex={0}
+            className="section-boundary-pill"
+            title="클릭하여 섹션 접기 · 드래그하여 시작 위치 조절"
+            aria-expanded={true}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSectionCollapse?.(section.id);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.stopPropagation();
+                onToggleSectionCollapse?.(section.id);
+              }
+            }}
+          >
+            <span className="section-boundary-chevron" aria-hidden="true">
+              ▾
+            </span>
+            <span className="section-boundary-label">
+              § {section.name || '섹션'}
+            </span>
+            {sectionMessageCount !== undefined && (
+              <span className="section-boundary-count">{sectionMessageCount}개</span>
+            )}
+          </span>
+          <span className="section-boundary-line" aria-hidden="true" />
+        </div>
+      )}
+      {articleElement}
+      {hasEndHandle && section && (
+        <div
+          className="section-boundary-handle is-end"
+          draggable={!cutMode && !bulkDisabled}
+          title="드래그하여 섹션 끝 위치 조절"
+          onDragStart={(e) => {
+            if (cutMode || bulkDisabled) return;
+            e.stopPropagation();
+            e.dataTransfer.setData(
+              'text/log-section-handle',
+              JSON.stringify({ sectionId: section.id, edge: 'end' }),
+            );
+            e.dataTransfer.effectAllowed = 'move';
+          }}
+          onDragOver={(e) => {
+            if (bulkDisabled || cutMode) return;
+            e.preventDefault();
+            setOver('drop-after');
+          }}
+          onDragLeave={() => setOver('')}
+          onDrop={(e) => handleDropEvent(e, true)}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
+          <span className="section-boundary-line" aria-hidden="true" />
+          <span className="section-boundary-end-label">
+            § {section.name || '섹션'} 끝
+          </span>
+          <span className="section-boundary-line" aria-hidden="true" />
+        </div>
+      )}
+    </div>
   );
 }

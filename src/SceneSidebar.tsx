@@ -4,6 +4,11 @@ import { computeSceneRanges, computeSectionRanges, type SectionRange } from './s
 import { getNodeSummaryLabel, getNodeTypeLabel, isSpecialNode } from './nodes';
 import { BookmarkRibbon } from './BookmarkRibbon';
 
+export type SidebarSelectKeys = {
+  ctrlKey: boolean;
+  shiftKey: boolean;
+};
+
 export function SceneSidebar({
   open,
   onToggleOpen,
@@ -11,6 +16,7 @@ export function SceneSidebar({
   sections = [],
   blocks,
   activeMessageId,
+  selectedIds,
   canAddFromSelection,
   addSectionTitle,
   editingSceneId: propEditingSceneId,
@@ -28,6 +34,7 @@ export function SceneSidebar({
   onSelectSection,
   onRenameSection,
   onRemoveSection,
+  onToggleCollapseSection,
 }: {
   open: boolean;
   onToggleOpen: () => void;
@@ -35,6 +42,7 @@ export function SceneSidebar({
   sections?: Section[];
   blocks: Block[];
   activeMessageId: string | null;
+  selectedIds?: Set<string>;
   canAddFromSelection: boolean;
   addSectionTitle?: string;
   editingSceneId?: string | null;
@@ -46,12 +54,13 @@ export function SceneSidebar({
   focusSectionId?: string | null;
   onClearFocusSection?: () => void;
   onAddFromSelection: () => void;
-  onSelectScene: (scene: Scene) => void;
+  onSelectScene: (scene: Scene, keys?: SidebarSelectKeys) => void;
   onRenameScene: (sceneId: string, name: string) => void;
   onRemoveScene: (sceneId: string) => void;
-  onSelectSection?: (section: Section) => void;
+  onSelectSection?: (section: Section, keys?: SidebarSelectKeys) => void;
   onRenameSection?: (sectionId: string, name: string) => void;
   onRemoveSection?: (sectionId: string) => void;
+  onToggleCollapseSection?: (sectionId: string) => void;
 }) {
   const isControlled = propEditingSceneId !== undefined;
   const [localEditingSceneId, setLocalEditingSceneId] = useState<string | null>(null);
@@ -273,10 +282,14 @@ export function SceneSidebar({
             </small>
           </div>
         )}
-        {ranges.map(({ scene, startIndex, count }, idx) => {
+        {ranges.map(({ scene, startIndex, count, blockIds }, idx) => {
           const refBlock = blockMap.get(scene.messageId);
           const isCurrent = activeMessageId === scene.messageId;
           const isEditing = editingSceneId === scene.id;
+          const isGroupSelected =
+            Boolean(selectedIds?.size) &&
+            blockIds.size > 0 &&
+            [...blockIds].every((id) => selectedIds?.has(id));
           const isSpecial = refBlock ? isSpecialNode(refBlock) : false;
           const speakerLabel = isSpecial && refBlock
             ? getNodeTypeLabel(refBlock.nodeType ?? 'message')
@@ -291,85 +304,100 @@ export function SceneSidebar({
           const sceneSections = sectionsBySceneId.get(scene.id) ?? [];
 
           return (
-            <div key={scene.id} role="listitem" className="scene-group">
-              <div
-                className={`scene-card ${isCurrent ? 'is-active' : ''} ${isEditing ? 'is-editing' : ''}`}
-                onClick={() => onSelectScene(scene)}
-                onDoubleClick={(e) => {
-                  e.stopPropagation();
-                  startEdit(scene);
-                }}
-              >
-                <div className="scene-card-top">
-                  <button
-                    type="button"
-                    className="scene-index-ribbon-btn"
-                    title="장면 제목 편집"
-                    aria-label={`장면 ${idx + 1} 제목 편집`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      startEdit(scene);
-                    }}
-                  >
-                    <BookmarkRibbon className="scene-index-ribbon">
-                      #{idx + 1}
-                    </BookmarkRibbon>
-                  </button>
-                  {isEditing ? (
-                    <input
-                      ref={inputRef}
-                      className="scene-name-input"
-                      aria-label={`장면 ${idx + 1} 이름`}
-                      placeholder="장면 이름 입력…"
-                      value={draftName}
-                      onClick={(e) => e.stopPropagation()}
-                      onDoubleClick={(e) => e.stopPropagation()}
-                      onChange={(e) => setDraftName(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.nativeEvent.isComposing) return;
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          commitEdit(scene);
-                        } else if (e.key === 'Escape') {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          cancelEdit();
-                        }
-                      }}
-                    />
-                  ) : (
-                    <strong className="scene-name-text" title="더블클릭하여 장면 이름 수정">
-                      {scene.name || '이름 없는 장면'}
-                    </strong>
-                  )}
-                  {isEditing ? (
-                    <button
-                      type="button"
-                      className="primary compact-btn scene-save-btn"
-                      title="장면 이름 저장 (Enter)"
-                      onClick={(e) => {
+            <div
+              key={scene.id}
+              role="listitem"
+              className={`scene-card ${isCurrent ? 'is-active' : ''} ${isGroupSelected ? 'is-group-selected' : ''} ${isEditing ? 'is-editing' : ''}`}
+              onMouseDown={(e) => {
+                if (e.shiftKey || e.detail > 1) e.preventDefault();
+              }}
+              onClick={(e) => {
+                const ctrlKey = e.ctrlKey || e.metaKey;
+                const shiftKey = e.shiftKey;
+                if (!ctrlKey && !shiftKey && e.detail > 1) return;
+                onSelectScene(scene, { ctrlKey, shiftKey });
+              }}
+              onDoubleClick={(e) => {
+                if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+                e.stopPropagation();
+                startEdit(scene);
+              }}
+            >
+              <div className="scene-card-top">
+                <button
+                  type="button"
+                  className="scene-index-ribbon-btn"
+                  title="장면 제목 편집"
+                  aria-label={`장면 ${idx + 1} 제목 편집`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    startEdit(scene);
+                  }}
+                >
+                  <BookmarkRibbon className="scene-index-ribbon">
+                    #{idx + 1}
+                  </BookmarkRibbon>
+                </button>
+                {isEditing ? (
+                  <input
+                    ref={inputRef}
+                    className="scene-name-input"
+                    aria-label={`장면 ${idx + 1} 이름`}
+                    placeholder="장면 이름 입력…"
+                    value={draftName}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    onChange={(e) => setDraftName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing) return;
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
                         e.stopPropagation();
                         commitEdit(scene);
-                      }}
-                    >
-                      저장
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="ghost icon-btn scene-remove-btn"
-                      title="장면 북마크 삭제"
-                      aria-label={`${scene.name || '장면'} 삭제`}
-                      onClick={(e) => {
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
                         e.stopPropagation();
-                        onRemoveScene(scene.id);
-                      }}
-                    >
-                      ×
-                    </button>
-                  )}
-                </div>
+                        cancelEdit();
+                      }
+                    }}
+                  />
+                ) : (
+                  <strong
+                    className="scene-name-text"
+                    title="클릭: 이동 · Ctrl+클릭: 메시지 선택 추가/제외 · Shift+클릭: 선택 갱신 · 더블클릭: 편집"
+                  >
+                    {scene.name || '이름 없는 장면'}
+                  </strong>
+                )}
+                {isEditing ? (
+                  <button
+                    type="button"
+                    className="primary compact-btn scene-save-btn"
+                    title="장면 이름 저장 (Enter)"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      commitEdit(scene);
+                    }}
+                  >
+                    저장
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="ghost icon-btn scene-remove-btn"
+                    title="장면 북마크 삭제"
+                    aria-label={`${scene.name || '장면'} 삭제`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRemoveScene(scene.id);
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+              {isEditing && (
                 <div className="scene-card-ref">
                   <span className="scene-ref-meta">
                     #{startIndex + 1} · <strong>{speakerLabel}</strong>
@@ -377,12 +405,22 @@ export function SceneSidebar({
                   </span>
                   <span className="scene-ref-snippet">{snippet}</span>
                 </div>
-              </div>
+              )}
               {sceneSections.length > 0 && (
-                <div className="scene-section-list" role="list" aria-label="장면 내 섹션">
+                <div
+                  className="scene-card-sections"
+                  role="list"
+                  aria-label="장면 내 섹션"
+                  onClick={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                >
                   {sceneSections.map((sr) => {
                     const sec = sr.section;
                     const secActive = activeMessageId ? sr.blockIds.has(activeMessageId) : false;
+                    const secGroupSelected =
+                      Boolean(selectedIds?.size) &&
+                      sr.blockIds.size > 0 &&
+                      [...sr.blockIds].every((id) => selectedIds?.has(id));
                     const secEditing = editingSectionId === sec.id;
                     const secFirstBlock = blockMap.get(sec.startMessageId);
                     const secSnippet = (
@@ -398,26 +436,52 @@ export function SceneSidebar({
                       <div
                         key={sec.id}
                         role="listitem"
-                        className={`section-card ${secActive ? 'is-active' : ''} ${secEditing ? 'is-editing' : ''}`}
-                        onClick={() => onSelectSection?.(sec)}
+                        className={`section-card ${secActive ? 'is-active' : ''} ${secGroupSelected ? 'is-group-selected' : ''} ${secEditing ? 'is-editing' : ''}`}
+                        onMouseDown={(e) => {
+                          if (e.shiftKey || e.detail > 1) e.preventDefault();
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const ctrlKey = e.ctrlKey || e.metaKey;
+                          const shiftKey = e.shiftKey;
+                          if (!ctrlKey && !shiftKey && e.detail > 1) return;
+                          onSelectSection?.(sec, { ctrlKey, shiftKey });
+                        }}
                         onDoubleClick={(e) => {
                           e.stopPropagation();
+                          if (e.ctrlKey || e.metaKey || e.shiftKey) return;
                           startEditSection(sec);
                         }}
                       >
                         <div className="section-card-top">
-                          <button
-                            type="button"
-                            className="section-icon-btn"
-                            title="섹션 제목 편집"
-                            aria-label={`섹션 ${sec.name || '섹션'} 제목 편집`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              startEditSection(sec);
-                            }}
-                          >
-                            §
-                          </button>
+                          {onToggleCollapseSection ? (
+                            <button
+                              type="button"
+                              className={`section-collapse-btn ${sec.collapsed ? 'is-collapsed' : ''}`}
+                              title={sec.collapsed ? '타임라인에서 섹션 펼치기' : '타임라인에서 섹션 접기'}
+                              aria-label={sec.collapsed ? '섹션 펼치기' : '섹션 접기'}
+                              aria-expanded={!sec.collapsed}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onToggleCollapseSection(sec.id);
+                              }}
+                            >
+                              {sec.collapsed ? '▸' : '▾'}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="section-icon-btn"
+                              title="섹션 제목 편집"
+                              aria-label={`섹션 ${sec.name || '섹션'} 제목 편집`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                startEditSection(sec);
+                              }}
+                            >
+                              §
+                            </button>
+                          )}
                           {secEditing ? (
                             <input
                               ref={sectionInputRef}
@@ -425,6 +489,7 @@ export function SceneSidebar({
                               aria-label="섹션 이름"
                               placeholder="섹션 이름 입력…"
                               value={draftSectionName}
+                              onMouseDown={(e) => e.stopPropagation()}
                               onClick={(e) => e.stopPropagation()}
                               onDoubleClick={(e) => e.stopPropagation()}
                               onChange={(e) => setDraftSectionName(e.target.value)}
@@ -442,12 +507,15 @@ export function SceneSidebar({
                               }}
                             />
                           ) : (
-                            <strong
+                            <span
                               className="section-name-text"
-                              title="더블클릭하여 섹션 이름 수정"
+                              title="클릭: 이동 · Ctrl+클릭: 메시지 선택 추가/제외 · Shift+클릭: 선택 갱신 · 더블클릭: 이름 수정"
                             >
                               {sec.name || '이름 없는 섹션'}
-                            </strong>
+                            </span>
+                          )}
+                          {!secEditing && (
+                            <span className="section-inline-range">{rangeLabel}</span>
                           )}
                           {secEditing ? (
                             <button
@@ -476,13 +544,15 @@ export function SceneSidebar({
                             </button>
                           )}
                         </div>
-                        <div className="section-card-ref">
-                          <span className="section-ref-meta">
-                            <span>{rangeLabel}</span>
-                            <span className="section-ref-count">{sr.count}개</span>
-                          </span>
-                          <span className="section-ref-snippet">{secSnippet}</span>
-                        </div>
+                        {secEditing && (
+                          <div className="section-card-ref">
+                            <span className="section-ref-meta">
+                              <span>{rangeLabel}</span>
+                              <span className="section-ref-count">{sr.count}개</span>
+                            </span>
+                            <span className="section-ref-snippet">{secSnippet}</span>
+                          </div>
+                        )}
                       </div>
                     );
                   })}

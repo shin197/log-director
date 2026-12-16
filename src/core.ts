@@ -72,6 +72,7 @@ export type Section = {
   name: string;
   startMessageId: string;
   endMessageId: string;
+  collapsed?: boolean;
 };
 export type OriginalFile = {
   name: string;

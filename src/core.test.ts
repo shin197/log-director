@@ -1523,14 +1523,20 @@ test('moveCharacter는 드래그 순서 변경 시 원본 불변성과 객체 �
 import {
   addSceneForMessage,
   addSectionFromSelection,
+  applyGroupCardSelection,
+  buildVisibleTimelineWithCollapsedSections,
   computeSceneRanges,
   computeSectionRanges,
   findAdjacentScene,
   findSectionSplitByNewScene,
+  moveSectionBoundary,
   normalizeSections,
   reconcileSections,
   removeScene,
   removeSection,
+  setSectionCollapsed,
+  syncSelectionWithCollapsedSections,
+  toggleSectionCollapsed,
   updateSceneName,
   updateSectionName,
 } from './scenes.ts';
@@ -3472,4 +3478,186 @@ test('섹션(서브장면): 생성 규칙, 숨겨진 다른 채널 포함, 수�
   const afterManualRemove = removeSection(sections, scenes, blocks, sec1Res.added.id);
   assert.equal(afterManualRemove.length, 1);
   assert.equal(afterManualRemove[0].id, sec2Res.added.id);
+});
+
+test('섹션 고도화: 핸들 드래그 범위 조절·오류 차단, 접힘 상태 저장, 키보드 건너뛰기, 검색 자동 펼침 및 그룹 선택', () => {
+  const proj = parse(
+    JSON.stringify({
+      title: '섹션 고도화 테스트',
+      messages: [
+        { type: 'normal', speaker: 'A', channelName: '메인', text: '1장-1' },
+        { type: 'normal', speaker: 'B', channelName: '메인', text: '1장-2' },
+        { type: 'normal', speaker: 'A', channelName: '메인', text: '1장-3' },
+        { type: 'normal', speaker: 'B', channelName: '메인', text: '1장-4' },
+        { type: 'normal', speaker: 'A', channelName: '메인', text: '1장-5' },
+        { type: 'normal', speaker: 'GM', channelName: '메인', text: '2장-1' },
+        { type: 'normal', speaker: 'B', channelName: '메인', text: '2장-2' },
+      ],
+    }),
+    'adv-sections.json',
+  );
+  const blocks = proj.blocks;
+  const s1 = addSceneForMessage([], blocks, blocks[0].id, '1장');
+  const s2 = addSceneForMessage(s1.scenes, blocks, blocks[5].id, '2장');
+  const scenes = s2.scenes;
+
+  // 1장에 두 개 섹션 등록: secA = [1..2], secB = [4..4]
+  const rA = addSectionFromSelection(
+    [],
+    scenes,
+    blocks,
+    blocks,
+    new Set([blocks[1].id, blocks[2].id]),
+    'A 섹션',
+  );
+  const rB = addSectionFromSelection(
+    rA.sections,
+    scenes,
+    blocks,
+    blocks,
+    new Set([blocks[4].id]),
+    'B 섹션',
+  );
+  assert.ok(rA.added && rB.added);
+  let sections = rB.sections;
+
+  // 1) 핸들 드래그 범위 조절: 정상 확장(secA 끝을 blocks[3]으로 이동)
+  const validMove = moveSectionBoundary(
+    sections,
+    scenes,
+    blocks,
+    rA.added.id,
+    'end',
+    blocks[3].id,
+  );
+  assert.equal(validMove.error, null);
+  assert.equal(validMove.updated?.endMessageId, blocks[3].id);
+  sections = validMove.sections;
+
+  // 2) 핸들 드래그 오류 차단: 다른 섹션(secB)과 겹침, 시작>끝 역전, 소속 장면(1장) 이탈
+  const overlapMove = moveSectionBoundary(
+    sections,
+    scenes,
+    blocks,
+    rA.added.id,
+    'end',
+    blocks[4].id,
+  );
+  assert.ok(overlapMove.error?.includes('겹칩니다'));
+  assert.equal(overlapMove.updated, null);
+
+  const invertMove = moveSectionBoundary(
+    sections,
+    scenes,
+    blocks,
+    rB.added.id,
+    'end',
+    blocks[3].id,
+  );
+  assert.ok(invertMove.error);
+  assert.equal(invertMove.updated, null);
+
+  const crossSceneMove = moveSectionBoundary(
+    sections,
+    scenes,
+    blocks,
+    rB.added.id,
+    'end',
+    blocks[5].id,
+  );
+  assert.ok(crossSceneMove.error?.includes('장면을 벗어날 수 없습니다'));
+  assert.equal(crossSceneMove.updated, null);
+
+  // 3) 접힘 상태 토글 및 project.json 영속화
+  sections = toggleSectionCollapsed(sections, scenes, blocks, rA.added.id);
+  assert.equal(sections[0].collapsed, true);
+  const savedProject = parse(
+    JSON.stringify({ ...proj, scenes, sections }),
+    'collapsed.project.json',
+  );
+  assert.equal(savedProject.sections?.[0].collapsed, true);
+  assert.equal(savedProject.sections?.[1].collapsed, undefined);
+
+  // 4) 접힌 섹션 타임라인 가시 목록 + 키보드 위/아래 건너뛰기 + 검색 시 자동 펼침
+  const ranges = computeSectionRanges(sections, scenes, blocks);
+  const timeline = buildVisibleTimelineWithCollapsedSections(blocks, ranges, false);
+  // blocks[1..3]이 접혀 blocks[1] 요약 카드만 남고 blocks[2], blocks[3]은 숨겨짐
+  assert.deepEqual(
+    timeline.visibleBlocks.map((b) => b.id),
+    [blocks[0].id, blocks[1].id, blocks[4].id, blocks[5].id, blocks[6].id],
+  );
+  assert.equal(timeline.collapsedSummaryByBlockId.get(blocks[1].id)?.totalCount, 3);
+  // 펼쳐진 B 섹션(1개짜리)은 시작 핸들과 끝 핸들이 모두 표시됨
+  assert.deepEqual(
+    {
+      start: timeline.sectionHandleByBlockId.get(blocks[4].id)?.showStartHandle,
+      end: timeline.sectionHandleByBlockId.get(blocks[4].id)?.showEndHandle,
+    },
+    { start: true, end: true },
+  );
+
+  // 키보드 ↓ 탐색: blocks[0] -> blocks[1](접힌 섹션) -> blocks[4]로 내부 건너뜀
+  const order = timeline.visibleBlocks.map((b) => b.id);
+  const step1 = navigateMessages(order, blocks[0].id, new Set([blocks[0].id]), 'ArrowDown', false)!;
+  assert.equal(step1.id, blocks[1].id);
+  const step2 = navigateMessages(order, step1.id, step1.selected, 'ArrowDown', false)!;
+  assert.equal(step2.id, blocks[4].id);
+  const stepBack = navigateMessages(order, step2.id, step2.selected, 'ArrowUp', false)!;
+  assert.equal(stepBack.id, blocks[1].id);
+
+  // 접힌 요약 카드 선택 시 내부 메시지(blocks[1..3]) 전체가 선택 동기화되고, 해제 시 전체 해제됨
+  const syncedSel = syncSelectionWithCollapsedSections(
+    step1.selected,
+    new Set(),
+    timeline.collapsedSummaryByBlockId,
+  );
+  assert.deepEqual([...syncedSel], [blocks[1].id, blocks[2].id, blocks[3].id]);
+  const syncedClear = syncSelectionWithCollapsedSections(
+    step2.selected,
+    syncedSel,
+    timeline.collapsedSummaryByBlockId,
+  );
+  assert.deepEqual([...syncedClear], [blocks[4].id]);
+
+  // 검색 중(forceExpandAll=true)에는 접힌 섹션도 모두 자동으로 펼쳐짐
+  const searchTimeline = buildVisibleTimelineWithCollapsedSections(blocks, ranges, true);
+  assert.equal(searchTimeline.visibleBlocks.length, blocks.length);
+  assert.equal(searchTimeline.collapsedSummaryByBlockId.size, 0);
+
+  // 펼치기 복원 시 collapsed 필드 제거
+  const uncollapsed = setSectionCollapsed(sections, scenes, blocks, rA.added.id, false);
+  assert.equal(uncollapsed[0].collapsed, undefined);
+
+  // 5) 장면/섹션 카드 Ctrl+클릭(토글 추가/제외) 및 Shift+클릭(선택 갱신)
+  const baseSel = new Set([blocks[0].id]);
+  const ctrlAdd = applyGroupCardSelection(
+    baseSel,
+    [blocks[1].id, blocks[2].id],
+    'toggle',
+  );
+  assert.equal(ctrlAdd.action, 'added');
+  assert.deepEqual([...ctrlAdd.selected], [blocks[0].id, blocks[1].id, blocks[2].id]);
+
+  const ctrlRemove = applyGroupCardSelection(
+    ctrlAdd.selected,
+    [blocks[1].id, blocks[2].id],
+    'toggle',
+  );
+  assert.equal(ctrlRemove.action, 'removed');
+  assert.deepEqual([...ctrlRemove.selected], [blocks[0].id]);
+
+  const shiftReplace = applyGroupCardSelection(
+    ctrlAdd.selected,
+    [blocks[5].id, blocks[6].id],
+    'replace',
+  );
+  assert.equal(shiftReplace.action, 'replaced');
+  assert.deepEqual([...shiftReplace.selected], [blocks[5].id, blocks[6].id]);
+
+  // 6) 세로 계층형 HTML 목차 출력 확인
+  const tocHtml = exportLog({ ...proj, scenes, sections }, 'html', {
+    includeSceneToc: true,
+  });
+  assert.ok(tocHtml.includes('2개 장면 · 2개 섹션'));
+  assert.ok(tocHtml.includes('.scene-toc-list{list-style:none;margin:0;padding:6px 8px;display:flex;flex-direction:column;'));
 });

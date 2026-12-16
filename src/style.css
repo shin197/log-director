@@ -1369,7 +1369,7 @@ code {
   opacity: 0.55;
 }
 
-.log-message.in-section::before {
+/* .log-message.in-section::before {
   content: '';
   position: absolute;
   left: 0;
@@ -1378,33 +1378,149 @@ code {
   width: 2px;
   background: rgba(77, 184, 154, 0.55);
   pointer-events: none;
+} */
+
+.log-message-slot {
+  display: flex;
+  flex-direction: column;
 }
 
-.message-section-tag {
-  position: absolute;
-  right: 12px;
-  bottom: 4px;
-  max-width: 180px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  border: 1px solid rgba(77, 184, 154, 0.35);
-  background: rgba(77, 184, 154, 0.12);
+.section-boundary-handle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 8px;
+  user-select: none;
+  cursor: ns-resize;
+}
+
+.section-boundary-handle.is-start {
+  margin-top: 4px;
+  padding-bottom: 4px;
+}
+
+.section-boundary-handle.is-end {
+  padding-top: 2px;
+  padding-bottom: 5px;
+  margin-bottom: 2px;
+}
+
+.section-boundary-line {
+  flex: 1;
+  height: 0;
+  min-width: 12px;
+  border-top: 1px dashed rgba(77, 184, 154, 0.36);
+  transition: border-color 0.12s ease;
+}
+
+.section-boundary-handle:hover .section-boundary-line {
+  border-top-color: rgba(77, 184, 154, 0.72);
+}
+
+.section-boundary-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 72%;
+  padding: 2px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed rgba(77, 184, 154, 0.42);
+  background: rgba(77, 184, 154, 0.08);
   color: var(--accent);
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 600;
   line-height: 1.35;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.section-boundary-pill:hover {
+  background: rgba(77, 184, 154, 0.18);
+  border-color: rgba(77, 184, 154, 0.75);
+}
+
+.section-boundary-chevron {
+  font-size: 10px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.section-boundary-label {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  pointer-events: none;
-  user-select: none;
-  transition: right 0.12s ease;
+  min-width: 0;
 }
 
-.log-message:hover .message-section-tag,
-.log-message:focus-within .message-section-tag,
-.log-message.selected .message-section-tag {
-  right: 48px;
+.section-boundary-count {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.section-boundary-end-label {
+  display: inline-flex;
+  align-items: center;
+  max-width: 65%;
+  padding: 1px 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color 0.12s ease;
+}
+
+.section-boundary-handle.is-end:hover .section-boundary-end-label {
+  color: var(--accent);
+}
+
+.log-message.section-collapsed-card,
+.log-scroll.is-styled .log-message.section-collapsed-card:not(.editing) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  grid-template-columns: none;
+  padding: 7px 12px;
+  margin: 3px 0;
+  border: 1px dashed rgba(77, 184, 154, 0.42);
+  border-radius: var(--radius-md);
+  background: rgba(77, 184, 154, 0.04);
+}
+
+.log-message.section-collapsed-card:hover,
+.log-scroll.is-styled .log-message.section-collapsed-card:not(.editing):hover {
+  background: rgba(77, 184, 154, 0.08);
+  border-color: rgba(77, 184, 154, 0.65);
+}
+
+.log-message.section-collapsed-card.selected,
+.log-scroll.is-styled .log-message.section-collapsed-card.selected:not(.editing) {
+  background: var(--bg-selected);
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.section-collapsed-inner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 78%;
+}
+
+.section-collapsed-preview {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .message-bookmark-trigger.is-bookmarked:hover {
@@ -3871,15 +3987,21 @@ dialog::backdrop {
 .scene-card {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 7px 8px;
+  gap: 4px;
+  padding: 5px 7px;
   border-radius: var(--radius-md);
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   cursor: pointer;
+  user-select: none;
   transition:
     border-color 0.1s ease,
     background-color 0.1s ease;
+}
+
+.scene-card.is-editing {
+  padding: 7px 8px;
+  gap: 5px;
 }
 
 .scene-card:hover {
@@ -3890,6 +4012,11 @@ dialog::backdrop {
 .scene-card.is-active {
   border-color: rgba(245, 197, 66, 0.65);
   background: rgba(245, 197, 66, 0.08);
+}
+
+.scene-card.is-group-selected {
+  box-shadow: inset 2px 0 0 var(--accent);
+  border-color: var(--accent-border);
 }
 
 .scene-card-top {
@@ -3991,61 +4118,68 @@ dialog::backdrop {
   text-overflow: ellipsis;
 }
 
-.scene-group {
+.scene-card-sections {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-}
-
-.scene-section-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-left: 10px;
-  padding-left: 8px;
-  border-left: 2px solid rgba(77, 184, 154, 0.35);
+  gap: 2px;
+  margin-top: 2px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .section-card {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 5px 7px;
+  padding: 3px 5px;
   border-radius: var(--radius-sm);
-  background: var(--bg-base);
-  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.015);
+  border: 1px solid transparent;
   cursor: pointer;
+  user-select: none;
   transition:
     border-color 0.1s ease,
     background-color 0.1s ease;
 }
 
+.section-card.is-editing {
+  padding: 5px 6px;
+  background: var(--bg-base);
+  border-color: var(--border-subtle);
+}
+
 .section-card:hover {
-  border-color: var(--border-strong);
+  border-color: var(--border-subtle);
   background: var(--bg-hover);
 }
 
 .section-card.is-active {
-  border-color: rgba(77, 184, 154, 0.65);
-  background: rgba(77, 184, 154, 0.08);
+  border-color: rgba(77, 184, 154, 0.55);
+  background: rgba(77, 184, 154, 0.1);
+}
+
+.section-card.is-group-selected {
+  box-shadow: inset 2px 0 0 var(--accent);
+  background: var(--bg-selected);
 }
 
 .section-card-top {
   display: flex;
   align-items: center;
-  gap: 5px;
-  min-height: 22px;
+  gap: 4px;
+  min-height: 20px;
 }
 
+.section-collapse-btn,
 .section-icon-btn {
   width: 18px;
   height: 18px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
-  background: rgba(77, 184, 154, 0.14);
+  background: transparent;
   color: var(--accent);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
   line-height: 1;
   flex-shrink: 0;
@@ -4055,20 +4189,27 @@ dialog::backdrop {
   cursor: pointer;
 }
 
+.section-collapse-btn:hover,
 .section-icon-btn:hover {
-  background: rgba(77, 184, 154, 0.28);
+  background: rgba(77, 184, 154, 0.22);
 }
 
 .section-name-text {
   flex: 1;
   min-width: 0;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 11.5px;
+  font-weight: 500;
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  padding: 1px 3px;
+  padding: 1px 2px;
+}
+
+.section-inline-range {
+  font-size: 10px;
+  color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 .section-name-input {
@@ -4076,7 +4217,7 @@ dialog::backdrop {
   min-width: 0;
   height: 22px;
   padding: 1px 5px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
 }
 
@@ -4088,10 +4229,10 @@ dialog::backdrop {
 }
 
 .section-remove-btn {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   padding: 0;
-  font-size: 11.5px;
+  font-size: 11px;
   flex-shrink: 0;
 }
 

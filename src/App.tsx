@@ -30,19 +30,26 @@ import {
 import {
   addSceneForMessage,
   addSectionFromSelection,
+  applyGroupCardSelection,
+  buildVisibleTimelineWithCollapsedSections,
+  computeSceneRanges,
   computeSectionRanges,
   findAdjacentScene,
   findSectionSplitByNewScene,
+  moveSectionBoundary,
   normalizeScenes,
   normalizeSections,
   reconcileSections,
   removeScene,
   removeSection,
+  setSectionCollapsed,
+  syncSelectionWithCollapsedSections,
+  toggleSectionCollapsed,
   updateSceneName,
   updateSectionName,
   validateSectionFromSelection,
 } from './scenes';
-import { SceneSidebar } from './SceneSidebar';
+import { SceneSidebar, type SidebarSelectKeys } from './SceneSidebar';
 import { TimelineScrollbarOverlay } from './TimelineScrollbarOverlay';
 import { estimateBlockHeight } from './scrollbarOverview';
 import { SYSTEM_CHARACTER_ID } from './systemCharacter';
@@ -119,8 +126,13 @@ function App() {
   const setSelected = (value: Set<string>) => {
     resumeId.current = null;
     selectionAnchor.current = null;
-    cursorId.current = [...value].at(-1) ?? null;
-    setSelectedRaw(value);
+    const synced = syncSelectionWithCollapsedSections(
+      value,
+      selected,
+      collapsedSummaryRef.current,
+    );
+    cursorId.current = [...synced].at(-1) ?? null;
+    setSelectedRaw(synced);
   };
 
   function deselectMessages() {
@@ -276,7 +288,27 @@ function App() {
     }
   }, [channelFilter, channelScopedBlocks.length]);
 
-  const visible = channelScopedBlocks.filter(predicate);
+  const filteredBlocks = channelScopedBlocks.filter(predicate);
+  const sectionRanges = useMemo(
+    () => computeSectionRanges(p.sections, p.scenes, p.blocks),
+    [p.sections, p.scenes, p.blocks],
+  );
+  const isSearchAutoExpanding = searchActive && Boolean(query.trim());
+  const {
+    visibleBlocks: visible,
+    collapsedSummaryByBlockId,
+    sectionHandleByBlockId,
+  } = useMemo(
+    () =>
+      buildVisibleTimelineWithCollapsedSections(
+        filteredBlocks,
+        sectionRanges,
+        isSearchAutoExpanding,
+      ),
+    [filteredBlocks, sectionRanges, isSearchAutoExpanding],
+  );
+  const collapsedSummaryRef = useRef(collapsedSummaryByBlockId);
+  collapsedSummaryRef.current = collapsedSummaryByBlockId;
   const useRelativeLineNumbers =
     channelFilter !== CHANNEL_FILTER_ALL &&
     Boolean(p.display?.channelRelativeLineNumbers);
@@ -318,6 +350,17 @@ function App() {
   const virtualBuffer = p.display?.virtualBuffer ?? 25;
   const showScrollbarOverlay = p.display?.showScrollbarOverlay ?? true;
 
+  const estimateTimelineHeight = useMemo(
+    () => (b: Block) => {
+      if (collapsedSummaryByBlockId.has(b.id)) return 46;
+      const handle = sectionHandleByBlockId.get(b.id);
+      const extra =
+        (handle?.showStartHandle ? 28 : 0) + (handle?.showEndHandle ? 24 : 0);
+      return estimateBlockHeight(b) + extra;
+    },
+    [collapsedSummaryByBlockId, sectionHandleByBlockId],
+  );
+
   const {
     scrollerRef,
     startIndex,
@@ -333,12 +376,17 @@ function App() {
   } = useVirtualScroll({
     items: visible,
     getItemKey: (b) => b.id,
-    estimateHeight: estimateBlockHeight,
+    estimateHeight: estimateTimelineHeight,
     overscan: virtualBuffer,
     enabled: true,
   });
 
   const selectedCount = bulkEdit ? bulkEdit.selectedIds.size : selected.size;
+  const hasSelectedCollapsedSection = useMemo(
+    () => [...collapsedSummaryByBlockId.keys()].some((id) => selected.has(id)),
+    [collapsedSummaryByBlockId, selected],
+  );
+  const canStartBulkEdit = selectedCount >= 2 || hasSelectedCollapsedSection;
   const pendingFocus = useRef<{
     id: string;
     direction: number;
@@ -419,13 +467,45 @@ function App() {
   function jumpToMessage(id: string) {
     const index = p.blocks.findIndex((b) => b.id === id);
     if (index < 0) return;
+    const collapsedOwner = sectionRanges.find(
+      (r) =>
+        r.section.collapsed &&
+        r.blockIds.has(id) &&
+        id !== r.section.startMessageId,
+    );
+    if (collapsedOwner && !cutIds) {
+      commit({
+        ...p,
+        sections: setSectionCollapsed(
+          p.sections,
+          p.scenes,
+          p.blocks,
+          collapsedOwner.section.id,
+          false,
+        ),
+      });
+    }
     setSearchActive(false);
     setEditingId(null);
     setBulkEdit(null);
-    setSelected(new Set([id]));
-    if (cutIds) setPasteTarget({ id, after: true });
-    pendingFocus.current = { id, direction: 1, center: true };
-    scrollToIndex(index, 'center');
+    const targetId =
+      collapsedOwner && cutIds ? collapsedOwner.section.startMessageId : id;
+    setSelected(new Set([targetId]));
+    if (cutIds) setPasteTarget({ id: targetId, after: true });
+    pendingFocus.current = { id: targetId, direction: 1, center: true };
+    const nextVis = buildVisibleTimelineWithCollapsedSections(
+      channelScopedBlocks,
+      collapsedOwner && !cutIds
+        ? sectionRanges.map((r) =>
+            r.section.id === collapsedOwner.section.id
+              ? { ...r, section: { ...r.section, collapsed: undefined } }
+              : r,
+          )
+        : sectionRanges,
+      false,
+    ).visibleBlocks;
+    const visIdx = nextVis.findIndex((b) => b.id === targetId);
+    scrollToIndex(visIdx >= 0 ? visIdx : index, 'center');
   }
 
   function jumpToLine(targetLine: number) {
@@ -437,6 +517,25 @@ function App() {
     }
     const targetBlock = lineNumberBaseBlocks[targetLine - 1];
     if (!targetBlock) return;
+
+    const collapsedOwner = sectionRanges.find(
+      (r) =>
+        r.section.collapsed &&
+        r.blockIds.has(targetBlock.id) &&
+        targetBlock.id !== r.section.startMessageId,
+    );
+    if (collapsedOwner && !cutIds) {
+      commit({
+        ...p,
+        sections: setSectionCollapsed(
+          p.sections,
+          p.scenes,
+          p.blocks,
+          collapsedOwner.section.id,
+          false,
+        ),
+      });
+    }
 
     const visibleIndex = visible.findIndex((b) => b.id === targetBlock.id);
     if (visibleIndex < 0) {
@@ -454,7 +553,11 @@ function App() {
         setNotice(`채널 및 검색 필터를 해제하고 #${targetLine} 메시지로 이동했습니다.`);
       } else {
         scrollToIndex(scopedIndex >= 0 ? scopedIndex : targetLine - 1, 'center');
-        setNotice(`검색 필터를 해제하고 #${targetLine} 메시지로 이동했습니다.`);
+        setNotice(
+          collapsedOwner
+            ? `접힌 섹션을 펼치고 #${targetLine} 메시지로 이동했습니다.`
+            : `검색 필터를 해제하고 #${targetLine} 메시지로 이동했습니다.`,
+        );
       }
     } else {
       setEditingId(null);
@@ -655,10 +758,13 @@ function App() {
 
   function executePaste(targetId?: string, after?: boolean) {
     if (!cutIds || !cutIds.size) return;
-    const resolvedId =
+    let resolvedId =
       targetId ?? pasteTarget?.id ?? cursorId.current ?? [...selected].at(-1);
     const resolvedAfter = after ?? pasteTarget?.after ?? true;
     if (!resolvedId) return;
+    if (resolvedAfter && collapsedSummaryByBlockId.has(resolvedId)) {
+      resolvedId = collapsedSummaryByBlockId.get(resolvedId)!.endBlockId;
+    }
     const count = cutIds.size;
     const blocks = moveBlocks(p.blocks, cutIds, resolvedId, resolvedAfter);
     if (blocks !== p.blocks) commit({ ...p, blocks });
@@ -702,13 +808,14 @@ function App() {
   }
 
   function startBulkEdit() {
-    if (selected.size < 2) return;
+    if (selected.size < 2 && !hasSelectedCollapsedSection) return;
     const repId = pickRepresentativeId(p.blocks, visible, selected, cursorId.current);
     if (!repId) return;
     const repBlock = p.blocks.find((b) => b.id === repId);
     if (!repBlock) return;
     setEditingId(null);
     setEditingSceneId(null);
+    setEditingSectionId(null);
     setBulkReplaceOpen(false);
     setBulkEdit(createBulkEditState(repId, selected, repBlock));
     const visibleIdx = visible.findIndex((b) => b.id === repId);
@@ -845,7 +952,7 @@ function App() {
           }
           if (key === 'a') {
             e.preventDefault();
-            setSelected(new Set(visible.map((b) => b.id)));
+            setSelected(new Set(filteredBlocks.map((b) => b.id)));
           }
           return;
         }
@@ -886,7 +993,11 @@ function App() {
           startCutMode();
           return;
         }
-        if (e.shiftKey && e.key === 'Enter' && selected.size >= 2) {
+        if (
+          e.shiftKey &&
+          e.key === 'Enter' &&
+          (selected.size >= 2 || hasSelectedCollapsedSection)
+        ) {
           e.preventDefault();
           startBulkEdit();
           return;
@@ -899,7 +1010,7 @@ function App() {
         }
         if (key === 'a') {
           e.preventDefault();
-          setSelected(new Set(visible.map((b) => b.id)));
+          setSelected(new Set(filteredBlocks.map((b) => b.id)));
           return;
         }
       }
@@ -958,7 +1069,12 @@ function App() {
             direction: e.key === 'PageDown' ? 1 : -1,
             top: true,
           };
-          setSelectedRaw(new Set([targetBlock.id]));
+          const syncedPageSel = syncSelectionWithCollapsedSections(
+            new Set([targetBlock.id]),
+            selected,
+            collapsedSummaryByBlockId,
+          );
+          setSelectedRaw(syncedPageSel);
           scrollToIndex(targetIdx, 'start');
           setNotice(`${targetIdx + 1} / ${visible.length}번째 메시지로 이동했습니다.`);
         }
@@ -992,7 +1108,12 @@ function App() {
       )
         return;
       const wholeLog = e.key === 'Home' || e.key === 'End';
-      const order = (wholeLog ? p.blocks : visible).map((b) => b.id);
+      const wholeLogTimeline = wholeLog
+        ? buildVisibleTimelineWithCollapsedSections(p.blocks, sectionRanges, false)
+        : null;
+      const order = (wholeLogTimeline ? wholeLogTimeline.visibleBlocks : visible).map(
+        (b) => b.id,
+      );
       const step = arrow && e.shiftKey ? 10 : 1;
       const next = navigateMessages(
         order,
@@ -1009,10 +1130,17 @@ function App() {
         setQuery('');
         setSearchActive(false);
       }
+      const syncedNav = syncSelectionWithCollapsedSections(
+        next.selected,
+        selected,
+        wholeLogTimeline
+          ? wholeLogTimeline.collapsedSummaryByBlockId
+          : collapsedSummaryByBlockId,
+      );
       cursorId.current = next.id;
       selectionAnchor.current = { id: next.id, selected: true };
       pendingFocus.current = { id: next.id, direction: next.direction };
-      setSelectedRaw(next.selected);
+      setSelectedRaw(syncedNav);
       if (cutIds) {
         const beforeFirst = e.key === 'Home' || (e.key === 'ArrowUp' && next.index === 0);
         setPasteTarget({ id: next.id, after: !beforeFirst });
@@ -1060,7 +1188,10 @@ function App() {
     }
 
     pendingFocus.current = null;
-    node.focus({ preventScroll: true });
+    const focusTarget = node.matches('.log-message')
+      ? node
+      : (node.querySelector<HTMLElement>('.log-message') ?? node);
+    focusTarget.focus({ preventScroll: true });
     const rect = node.getBoundingClientRect(),
       bounds = scroller.getBoundingClientRect();
     if (request.viewportOffset !== undefined) {
@@ -1144,10 +1275,10 @@ function App() {
         p.sections,
         p.scenes,
         p.blocks,
-        visible,
+        filteredBlocks,
         selected,
       ),
-    [p.sections, p.scenes, p.blocks, visible, selected],
+    [p.sections, p.scenes, p.blocks, filteredBlocks, selected],
   );
 
   function addSectionFromCurrentSelection() {
@@ -1156,7 +1287,7 @@ function App() {
       p.sections,
       p.scenes,
       p.blocks,
-      visible,
+      filteredBlocks,
       selected,
     );
     if (!added) {
@@ -1170,6 +1301,113 @@ function App() {
     setFocusSectionId(added.id);
     setEditingSectionId(added.id);
     setNotice(`‘${added.name}’ 섹션을 등록했습니다. 우측 장면 바에서 이름을 수정하세요.`);
+  }
+
+  function handleToggleSectionCollapse(sectionId: string) {
+    if (bulkEdit) return;
+    const nextSections = toggleSectionCollapsed(p.sections, p.scenes, p.blocks, sectionId);
+    const updated = nextSections.find((s) => s.id === sectionId);
+    commit({ ...p, sections: nextSections });
+    if (updated) {
+      setNotice(
+        updated.collapsed
+          ? `‘${updated.name || '섹션'}’ 섹션을 접었습니다.`
+          : `‘${updated.name || '섹션'}’ 섹션을 펼쳤습니다.`,
+      );
+    }
+  }
+
+  function handleSectionBoundaryDrop(
+    targetVisibleBlockId: string,
+    payload: { sectionId: string; edge: 'start' | 'end' },
+    after: boolean,
+  ) {
+    if (bulkEdit || cutIds) return;
+    const vIdx = visible.findIndex((item) => item.id === targetVisibleBlockId);
+    if (vIdx < 0) return;
+
+    let newBoundaryId: string | null = null;
+    if (payload.edge === 'start') {
+      if (!after) {
+        const cur = visible[vIdx];
+        const cs = collapsedSummaryByBlockId.get(cur.id);
+        newBoundaryId = cs ? cs.section.startMessageId : cur.id;
+      } else {
+        const nextItem = visible[vIdx + 1];
+        if (nextItem) {
+          const cs = collapsedSummaryByBlockId.get(nextItem.id);
+          newBoundaryId = cs ? cs.section.startMessageId : nextItem.id;
+        }
+      }
+    } else {
+      if (after) {
+        const cur = visible[vIdx];
+        const cs = collapsedSummaryByBlockId.get(cur.id);
+        newBoundaryId = cs ? cs.section.endMessageId : cur.id;
+      } else {
+        const prevItem = visible[vIdx - 1];
+        if (prevItem) {
+          const cs = collapsedSummaryByBlockId.get(prevItem.id);
+          newBoundaryId = cs ? cs.section.endMessageId : prevItem.id;
+        }
+      }
+    }
+
+    const res = moveSectionBoundary(
+      p.sections,
+      p.scenes,
+      p.blocks,
+      payload.sectionId,
+      payload.edge,
+      newBoundaryId,
+    );
+    if (res.error) {
+      notifyError(res.error);
+      return;
+    }
+    if (res.updated) {
+      commit({ ...p, sections: res.sections });
+      setNotice(`‘${res.updated.name || '섹션'}’ 섹션 범위를 조정했습니다.`);
+    }
+  }
+
+  function applySidebarGroupSelection(
+    label: string,
+    rawGroupIds: Set<string>,
+    keys: SidebarSelectKeys,
+  ) {
+    if (bulkEdit) return;
+    const filteredIdSet = new Set(filteredBlocks.map((b) => b.id));
+    const matchingIds = p.blocks
+      .filter((b) => rawGroupIds.has(b.id) && filteredIdSet.has(b.id))
+      .map((b) => b.id);
+    if (!matchingIds.length) {
+      setNotice('현재 필터에 해당하는 메시지가 없습니다.');
+      return;
+    }
+    const mode = keys.ctrlKey ? 'toggle' : 'replace';
+    const res = applyGroupCardSelection(selected, matchingIds, mode);
+    const synced = syncSelectionWithCollapsedSections(
+      res.selected,
+      selected,
+      collapsedSummaryByBlockId,
+    );
+    resumeId.current = null;
+    cursorId.current = [...synced].at(-1) ?? null;
+    selectionAnchor.current = cursorId.current
+      ? { id: cursorId.current, selected: true }
+      : null;
+    setSelectedRaw(synced);
+    if (cutIds && cursorId.current) {
+      setPasteTarget({ id: cursorId.current, after: true });
+    }
+    if (res.action === 'replaced') {
+      setNotice(`‘${label}’의 메시지 ${res.count}개로 선택을 갱신했습니다.`);
+    } else if (res.action === 'added') {
+      setNotice(`‘${label}’의 메시지 ${res.count}개를 선택에 추가했습니다.`);
+    } else {
+      setNotice(`‘${label}’의 메시지 ${res.count}개를 선택에서 제외했습니다.`);
+    }
   }
 
   const bulkTargetBlocks = bulkEdit
@@ -1473,7 +1711,7 @@ function App() {
                 type="button"
                 className="compact-btn"
                 disabled={!visible.length || !!bulkEdit}
-                onClick={() => setSelected(new Set(visible.map((b) => b.id)))}
+                onClick={() => setSelected(new Set(filteredBlocks.map((b) => b.id)))}
                 title="현재 목록 전체 선택"
               >
                 전체 선택
@@ -1505,19 +1743,19 @@ function App() {
                 </button>
               )}
 
-              {/* 여러 개(2개 이상) 선택 시 나타나는 버튼들 */}
-              {(selectedCount >= 2 || !!bulkEdit) && !cutIds && (
+              {/* 일괄 편집 및 연속 병합 */}
+              {(canStartBulkEdit || !!bulkEdit) && !cutIds && (
                 <>
                   <button
                     type="button"
                     className="compact-btn"
                     aria-pressed={!!bulkEdit}
                     onClick={startBulkEdit}
-                    title="선택한 여러 메시지 일괄 편집 (Ctrl+Shift+Enter)"
+                    title="선택한 메시지 일괄 편집 (Ctrl+Shift+Enter)"
                   >
                     편집
                   </button>
-                  {!bulkEdit && !editingId && <>
+                  {selectedCount >= 2 && !bulkEdit && !editingId && <>
                     <button type="button" className="compact-btn" title="연속 병합 (Ctrl+D)" onClick={() => requestOperation({ kind: 'merge' }, false)}>연속 병합</button>
                   </>}
                 </>
@@ -1845,6 +2083,8 @@ function App() {
                       const displayBlock =
                         isBulkTarget && bulkEdit ? applyBulkPatch(b, bulkEdit) : b;
                       const sectionInfo = sectionInfoByMessageId.get(b.id);
+                      const handleInfo = sectionHandleByBlockId.get(b.id);
+                      const collapsedSummary = collapsedSummaryByBlockId.get(b.id);
 
                       return (
                         <MessageBlock
@@ -1934,8 +2174,14 @@ function App() {
                           onEyedrop={() => eyedropBlock(b)}
                           scene={sceneByMessageId.get(b.id)}
                           section={sectionInfo?.section}
-                          isSectionStart={sectionInfo?.isStart}
-                          isSectionEnd={sectionInfo?.isEnd}
+                          sectionMessageCount={handleInfo?.sectionRange.count}
+                          showSectionStartHandle={handleInfo?.showStartHandle}
+                          showSectionEndHandle={handleInfo?.showEndHandle}
+                          collapsedSectionSummary={collapsedSummary}
+                          onToggleSectionCollapse={handleToggleSectionCollapse}
+                          onSectionHandleDrop={(payload, after) =>
+                            handleSectionBoundaryDrop(b.id, payload, after)
+                          }
                           onBookmark={
                             !bulkEdit && !cutIds ? () => bookmarkMessage(b.id) : undefined
                           }
@@ -1948,9 +2194,14 @@ function App() {
                               b.id,
                               keys,
                             );
+                            const synced = syncSelectionWithCollapsedSections(
+                              next.selected,
+                              selected,
+                              collapsedSummaryByBlockId,
+                            );
                             cursorId.current = b.id;
                             selectionAnchor.current = next.anchor;
-                            setSelectedRaw(next.selected);
+                            setSelectedRaw(synced);
                             if (cutIds) setPasteTarget({ id: b.id, after: true });
                           }}
                           onSplit={(draft, cursor, options) => requestOperation({ kind: 'split', draft, cursor }, options)}
@@ -1966,11 +2217,27 @@ function App() {
                           }}
                           drop={(id, after) => {
                             if (bulkEdit || cutIds) return;
-                            const movingIds =
-                              selected.has(id) && selected.size > 1
-                                ? selected
-                                : new Set([id]);
-                            const blocks = moveBlocks(p.blocks, movingIds, b.id, after);
+                            const draggedCollapsed = collapsedSummaryByBlockId.get(id);
+                            let movingIds: Set<string>;
+                            if (selected.has(id) && selected.size > 1) {
+                              movingIds = draggedCollapsed
+                                ? new Set([...selected, ...draggedCollapsed.sectionRange.blockIds])
+                                : selected;
+                            } else if (draggedCollapsed) {
+                              movingIds = new Set(draggedCollapsed.sectionRange.blockIds);
+                            } else {
+                              movingIds = new Set([id]);
+                            }
+                            const dropTargetId =
+                              after && collapsedSummaryByBlockId.has(b.id)
+                                ? collapsedSummaryByBlockId.get(b.id)!.endBlockId
+                                : b.id;
+                            const blocks = moveBlocks(
+                              p.blocks,
+                              movingIds,
+                              dropTargetId,
+                              after,
+                            );
                             if (blocks !== p.blocks) commit({ ...p, blocks });
                           }}
                         />
@@ -2022,6 +2289,7 @@ function App() {
               sections={p.sections ?? []}
               blocks={p.blocks}
               activeMessageId={cursorId.current ?? [...selected].at(-1) ?? null}
+              selectedIds={bulkEdit ? bulkEdit.selectedIds : selected}
               canAddFromSelection={
                 !cutIds && !bulkEdit && !editingId && sectionSelectionCheck.ok
               }
@@ -2053,7 +2321,22 @@ function App() {
               focusSectionId={focusSectionId}
               onClearFocusSection={() => setFocusSectionId(null)}
               onAddFromSelection={addSectionFromCurrentSelection}
-              onSelectScene={(scene) => jumpToScene(scene)}
+              onSelectScene={(scene, keys) => {
+                if (keys?.ctrlKey || keys?.shiftKey) {
+                  const range = computeSceneRanges(p.scenes, p.blocks).find(
+                    (r) => r.scene.id === scene.id,
+                  );
+                  if (range) {
+                    applySidebarGroupSelection(
+                      scene.name || '장면',
+                      range.blockIds,
+                      keys,
+                    );
+                  }
+                  return;
+                }
+                jumpToScene(scene);
+              }}
               onRenameScene={(sceneId, name) =>
                 commit({
                   ...p,
@@ -2070,7 +2353,22 @@ function App() {
                 }
                 setNotice('장면 북마크를 삭제했습니다.');
               }}
-              onSelectSection={(section) => jumpToSection(section)}
+              onSelectSection={(section, keys) => {
+                if (keys?.ctrlKey || keys?.shiftKey) {
+                  const range = sectionRanges.find(
+                    (r) => r.section.id === section.id,
+                  );
+                  if (range) {
+                    applySidebarGroupSelection(
+                      section.name || '섹션',
+                      range.blockIds,
+                      keys,
+                    );
+                  }
+                  return;
+                }
+                jumpToSection(section);
+              }}
               onRenameSection={(sectionId, name) =>
                 commit({
                   ...p,
@@ -2087,6 +2385,7 @@ function App() {
                 }
                 setNotice('섹션을 삭제했습니다.');
               }}
+              onToggleCollapseSection={handleToggleSectionCollapse}
             />
           </div>
 

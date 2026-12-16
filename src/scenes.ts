@@ -232,6 +232,7 @@ export function normalizeSections(
         name: typeof s.name === 'string' ? s.name : '섹션',
         startMessageId: s.startMessageId,
         endMessageId: s.endMessageId,
+        ...(s.collapsed === true ? { collapsed: true } : {}),
       },
       startIndex,
       endIndex,
@@ -497,6 +498,288 @@ export function removeSection(
   sectionId: string,
 ): Section[] {
   return normalizeSections(sections, scenes, blocks).filter((s) => s.id !== sectionId);
+}
+
+export function setSectionCollapsed(
+  sections: Section[] | undefined,
+  scenes: Scene[] | undefined,
+  blocks: Block[],
+  sectionId: string,
+  collapsed: boolean,
+): Section[] {
+  return normalizeSections(sections, scenes, blocks).map((s) => {
+    if (s.id !== sectionId) return s;
+    if (collapsed) return { ...s, collapsed: true };
+    const { collapsed: _c, ...rest } = s;
+    return rest;
+  });
+}
+
+export function toggleSectionCollapsed(
+  sections: Section[] | undefined,
+  scenes: Scene[] | undefined,
+  blocks: Block[],
+  sectionId: string,
+): Section[] {
+  const ordered = normalizeSections(sections, scenes, blocks);
+  const target = ordered.find((s) => s.id === sectionId);
+  if (!target) return ordered;
+  return setSectionCollapsed(ordered, scenes, blocks, sectionId, !target.collapsed);
+}
+
+/**
+ * Moves a section's start or end boundary to `newBoundaryMessageId`.
+ * Validates single-scene containment, start <= end ordering, and non-overlap
+ * with other sections. Returns an error message without mutating on failure.
+ */
+export function moveSectionBoundary(
+  sections: Section[] | undefined,
+  scenes: Scene[] | undefined,
+  blocks: Block[],
+  sectionId: string,
+  edge: 'start' | 'end',
+  newBoundaryMessageId: string | null,
+): { sections: Section[]; updated: Section | null; error: string | null } {
+  const ordered = normalizeSections(sections, scenes, blocks);
+  const currentRanges = computeSectionRanges(ordered, scenes, blocks);
+  const currentRange = currentRanges.find((r) => r.section.id === sectionId);
+  if (!currentRange) {
+    return { sections: ordered, updated: null, error: '대상 섹션을 찾을 수 없습니다.' };
+  }
+
+  if (!newBoundaryMessageId) {
+    return {
+      sections: ordered,
+      updated: null,
+      error:
+        edge === 'start'
+          ? '섹션의 시작 위치는 끝 위치보다 뒤에 올 수 없습니다.'
+          : '섹션의 끝 위치는 시작 위치보다 앞에 올 수 없습니다.',
+    };
+  }
+
+  const blockIndex = new Map<string, number>();
+  blocks.forEach((b, i) => blockIndex.set(b.id, i));
+  const targetIdx = blockIndex.get(newBoundaryMessageId);
+  if (targetIdx === undefined) {
+    return { sections: ordered, updated: null, error: '이동할 위치의 메시지를 찾을 수 없습니다.' };
+  }
+
+  const nextStartId =
+    edge === 'start' ? newBoundaryMessageId : currentRange.section.startMessageId;
+  const nextEndId =
+    edge === 'end' ? newBoundaryMessageId : currentRange.section.endMessageId;
+  const nextStartIdx = blockIndex.get(nextStartId)!;
+  const nextEndIdx = blockIndex.get(nextEndId)!;
+
+  if (nextStartIdx > nextEndIdx) {
+    return {
+      sections: ordered,
+      updated: null,
+      error:
+        edge === 'start'
+          ? '섹션의 시작 위치가 끝 위치를 넘어갈 수 없습니다.'
+          : '섹션의 끝 위치가 시작 위치보다 앞으로 갈 수 없습니다.',
+    };
+  }
+
+  const sceneRanges = computeSceneRanges(scenes, blocks);
+  const parentSceneRange = sceneRanges.find(
+    (r) => r.scene.id === currentRange.scene.id,
+  );
+  if (
+    !parentSceneRange ||
+    nextStartIdx < parentSceneRange.startIndex ||
+    nextEndIdx > parentSceneRange.endIndex
+  ) {
+    return {
+      sections: ordered,
+      updated: null,
+      error: `섹션 범위는 소속된 ‘${currentRange.scene.name || '장면'}’ 장면을 벗어날 수 없습니다.`,
+    };
+  }
+
+  const overlap = currentRanges.find(
+    (r) =>
+      r.section.id !== sectionId &&
+      r.startIndex <= nextEndIdx &&
+      nextStartIdx <= r.endIndex,
+  );
+  if (overlap) {
+    return {
+      sections: ordered,
+      updated: null,
+      error: `‘${overlap.section.name || '섹션'}’ 섹션과 구간이 겹칩니다.`,
+    };
+  }
+
+  const updated: Section = {
+    ...currentRange.section,
+    startMessageId: nextStartId,
+    endMessageId: nextEndId,
+  };
+  const nextSections = normalizeSections(
+    ordered.map((s) => (s.id === sectionId ? updated : s)),
+    scenes,
+    blocks,
+  );
+  return { sections: nextSections, updated, error: null };
+}
+
+export type CollapsedSectionSummary = {
+  section: Section;
+  sectionRange: SectionRange;
+  anchorBlockId: string;
+  endBlockId: string;
+  memberIds: Set<string>;
+  filteredCount: number;
+  totalCount: number;
+};
+
+export type SectionHandleInfo = {
+  section: Section;
+  sectionRange: SectionRange;
+  showStartHandle: boolean;
+  showEndHandle: boolean;
+};
+
+/**
+ * Builds the visible timeline block list taking collapsed sections into account.
+ * When `forceExpandAll` is true (e.g. during active search), no sections are collapsed.
+ */
+export function buildVisibleTimelineWithCollapsedSections(
+  filteredBlocks: Block[],
+  sectionRanges: SectionRange[],
+  forceExpandAll = false,
+): {
+  visibleBlocks: Block[];
+  collapsedSummaryByBlockId: Map<string, CollapsedSectionSummary>;
+  sectionHandleByBlockId: Map<string, SectionHandleInfo>;
+} {
+  const collapsedSummaryByBlockId = new Map<string, CollapsedSectionSummary>();
+  const sectionHandleByBlockId = new Map<string, SectionHandleInfo>();
+
+  if (!filteredBlocks.length || !sectionRanges.length) {
+    return {
+      visibleBlocks: filteredBlocks,
+      collapsedSummaryByBlockId,
+      sectionHandleByBlockId,
+    };
+  }
+
+  const rangeByBlockId = new Map<string, SectionRange>();
+  for (const sr of sectionRanges) {
+    for (const id of sr.blockIds) {
+      rangeByBlockId.set(id, sr);
+    }
+  }
+
+  const filteredIdsBySection = new Map<string, string[]>();
+  for (const b of filteredBlocks) {
+    const sr = rangeByBlockId.get(b.id);
+    if (!sr) continue;
+    const list = filteredIdsBySection.get(sr.section.id);
+    if (list) list.push(b.id);
+    else filteredIdsBySection.set(sr.section.id, [b.id]);
+  }
+
+  const hiddenIds = new Set<string>();
+  for (const sr of sectionRanges) {
+    const fIds = filteredIdsBySection.get(sr.section.id);
+    if (!fIds || !fIds.length) continue;
+    const firstId = fIds[0];
+    const lastId = fIds[fIds.length - 1];
+    const isCollapsed = Boolean(sr.section.collapsed) && !forceExpandAll;
+
+    if (isCollapsed) {
+      for (let i = 1; i < fIds.length; i++) {
+        hiddenIds.add(fIds[i]);
+      }
+      collapsedSummaryByBlockId.set(firstId, {
+        section: sr.section,
+        sectionRange: sr,
+        anchorBlockId: firstId,
+        endBlockId: sr.section.endMessageId,
+        memberIds: new Set(fIds),
+        filteredCount: fIds.length,
+        totalCount: sr.count,
+      });
+    } else {
+      sectionHandleByBlockId.set(firstId, {
+        section: sr.section,
+        sectionRange: sr,
+        showStartHandle: true,
+        showEndHandle: firstId === lastId,
+      });
+      if (lastId !== firstId) {
+        sectionHandleByBlockId.set(lastId, {
+          section: sr.section,
+          sectionRange: sr,
+          showStartHandle: false,
+          showEndHandle: true,
+        });
+      }
+    }
+  }
+
+  const visibleBlocks = hiddenIds.size
+    ? filteredBlocks.filter((b) => !hiddenIds.has(b.id))
+    : filteredBlocks;
+
+  return {
+    visibleBlocks,
+    collapsedSummaryByBlockId,
+    sectionHandleByBlockId,
+  };
+}
+
+/**
+ * Synchronizes selection when collapsed section summary cards are selected or deselected,
+ * ensuring all member messages inside a selected collapsed section are selected/deselected together.
+ */
+export function syncSelectionWithCollapsedSections(
+  nextSelected: Set<string>,
+  prevSelected: Set<string>,
+  collapsedSummaryByBlockId: Map<string, { memberIds: Set<string> }>,
+): Set<string> {
+  if (!collapsedSummaryByBlockId.size) return nextSelected;
+  const synced = new Set(nextSelected);
+  for (const [anchorId, info] of collapsedSummaryByBlockId.entries()) {
+    if (synced.has(anchorId)) {
+      for (const id of info.memberIds) synced.add(id);
+    } else if (prevSelected.has(anchorId)) {
+      for (const id of info.memberIds) synced.delete(id);
+    }
+  }
+  return synced;
+}
+
+/**
+ * Applies Ctrl+Click (toggle add/remove all) or Shift+Click (replace selection)
+ * for all messages belonging to a Scene or Section card.
+ */
+export function applyGroupCardSelection(
+  currentSelected: Set<string>,
+  groupIds: Iterable<string>,
+  mode: 'toggle' | 'replace',
+): { selected: Set<string>; action: 'added' | 'removed' | 'replaced'; count: number } {
+  const targetList = [...groupIds];
+  if (mode === 'replace') {
+    return {
+      selected: new Set(targetList),
+      action: 'replaced',
+      count: targetList.length,
+    };
+  }
+  const allSelected =
+    targetList.length > 0 && targetList.every((id) => currentSelected.has(id));
+  const next = new Set(currentSelected);
+  if (allSelected) {
+    for (const id of targetList) next.delete(id);
+    return { selected: next, action: 'removed', count: targetList.length };
+  }
+  for (const id of targetList) next.add(id);
+  return { selected: next, action: 'added', count: targetList.length };
 }
 
 /**
