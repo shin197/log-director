@@ -514,9 +514,9 @@ export function SceneSidebar({
                               {sec.name || '이름 없는 섹션'}
                             </span>
                           )}
-                          {!secEditing && (
+                          {/* {!secEditing && (
                             <span className="section-inline-range">{rangeLabel}</span>
-                          )}
+                          )} */}
                           {secEditing ? (
                             <button
                               type="button"

@@ -9,6 +9,7 @@ import { OperationDialog, type Operation } from './OperationDialog';
 import { splitBlock, mergeConsecutive, resolveMergeSeparator } from './logOperations';
 import { useVirtualScroll } from './useVirtualScroll';
 import { ToastHost, notifyError, AppErrorBoundary } from './Toast';
+import { ImageLoupeOverlay } from './ImageLoupeOverlay';
 import { CharacterPanel, SettingsPanel } from './ProjectPanels';
 import { StylePanel } from './StylePanel';
 import { createStyleResolver, defaultGlobalStyle } from './styles';
@@ -2408,6 +2409,7 @@ function App() {
 createRoot(document.getElementById('root')!).render(
   <>
     <ToastHost />
+    <ImageLoupeOverlay />
     <AppErrorBoundary>
       <App />
     </AppErrorBoundary>

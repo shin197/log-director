@@ -3661,3 +3661,69 @@ test('섹션 고도화: 핸들 드래그 범위 조절·오류 차단, 접힘 �
   assert.ok(tocHtml.includes('2개 장면 · 2개 섹션'));
   assert.ok(tocHtml.includes('.scene-toc-list{list-style:none;margin:0;padding:6px 8px;display:flex;flex-direction:column;'));
 });
+
+import {
+  computeLoupeDisplaySize,
+  isLoupeKeyEvent,
+  isTextEditingElement,
+  resolveLoupeImageFromElements,
+} from './imageLoupe.ts';
+
+test('이미지 확대 보기(Q 홀드): 키 판별, 입력창 차단, 커서 아래 이미지/컨테이너 추출 및 크기 계산', () => {
+  // 1) 물리 키(KeyQ, 한글 IME 상태 포함) 및 대소문자 Q 판별
+  assert.equal(isLoupeKeyEvent({ code: 'KeyQ', key: 'ㅂ' }), true);
+  assert.equal(isLoupeKeyEvent({ code: 'KeyQ', key: 'Q' }), true);
+  assert.equal(isLoupeKeyEvent({ code: 'KeyE', key: 'e' }), false);
+
+  // 2) 텍스트 입력창 포커스/대상 차단
+  const fakeInput = {
+    closest: (sel: string) => (sel.includes('input') ? fakeInput : null),
+  } as unknown as Element;
+  const fakeDiv = {
+    closest: () => null,
+  } as unknown as Element;
+  assert.equal(isTextEditingElement(fakeInput), true);
+  assert.equal(isTextEditingElement(fakeDiv), false);
+
+  // 3) 직접 img 및 초상화 버튼 컨테이너에서 대상 추출
+  const fakeImg = {
+    tagName: 'IMG',
+    currentSrc: 'https://example.com/face.png',
+    naturalWidth: 128,
+    naturalHeight: 128,
+    classList: { contains: () => false },
+    getAttribute: (name: string) => (name === 'data-loupe-label' ? '제타 · 웃음' : null),
+  } as unknown as Element;
+  const fakeOverlayImg = {
+    tagName: 'IMG',
+    currentSrc: 'https://example.com/overlay.png',
+    classList: { contains: (c: string) => c === 'image-loupe-img' },
+    getAttribute: () => null,
+  } as unknown as Element;
+  const hitDirect = resolveLoupeImageFromElements([fakeOverlayImg, fakeImg]);
+  assert.deepEqual(hitDirect, {
+    src: 'https://example.com/face.png',
+    label: '제타 · 웃음',
+    naturalWidth: 128,
+    naturalHeight: 128,
+  });
+
+  const fakeFaceBtn = {
+    tagName: 'BUTTON',
+    matches: (sel: string) => sel.includes('.face-options button'),
+    querySelector: () => fakeImg,
+    getAttribute: () => null,
+  } as unknown as Element;
+  const hitNested = resolveLoupeImageFromElements([fakeFaceBtn]);
+  assert.equal(hitNested?.src, 'https://example.com/face.png');
+  assert.equal(hitNested?.label, '제타 · 웃음');
+
+  // 4) 작은 초상화는 크게(320px), 큰 이미지는 뷰포트 내로 축소
+  assert.deepEqual(computeLoupeDisplaySize(128, 128, 1280, 800), {
+    width: 320,
+    height: 320,
+  });
+  const largeFit = computeLoupeDisplaySize(2000, 1000, 1280, 800);
+  assert.ok((largeFit.width ?? 0) <= 760);
+  assert.ok((largeFit.height ?? 0) <= 592);
+});

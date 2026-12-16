@@ -672,6 +672,7 @@ export function MessageBlock({
                   draggable={false}
                   src={resolveImageUrl(activeBlock.iconUrl, images)}
                   alt=""
+                  data-loupe-label={activeBlock.speaker || '캐릭터 아바타'}
                   loading="lazy"
                   referrerPolicy="no-referrer"
                   style={resolvedVisualStyle.avatarInnerStyle}
@@ -694,6 +695,7 @@ export function MessageBlock({
               draggable={false}
               src={resolveImageUrl(activeBlock.iconUrl, images)}
               alt=""
+              data-loupe-label={activeBlock.speaker || '캐릭터 아바타'}
               loading="lazy"
               referrerPolicy="no-referrer"
               style={resolvedVisualStyle?.avatarStyle}
@@ -1340,6 +1342,7 @@ export function MessageBlock({
                       className="node-image-img"
                       src={resolvedUrl}
                       alt={b.text || '이미지'}
+                      data-loupe-label={b.text.trim() || '이미지 노드'}
                     />
                   ) : (
                     <div className="node-image-empty">

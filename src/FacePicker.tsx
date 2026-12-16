@@ -73,7 +73,17 @@ export function FacePicker({
         }}
       >
         {imageButton && isSafeImageUrl(resolvedValue) ? (
-          <img src={resolvedValue} alt="현재 표정" />
+          <img
+            src={resolvedValue}
+            alt="현재 표정"
+            data-loupe-label={
+              character
+                ? `${character.name} · ${
+                    character.faces.find((f) => f.iconUrl === value)?.name || '현재 표정'
+                  }`
+                : '현재 표정'
+            }
+          />
         ) : (
           fallbackText || '☺'
         )}
@@ -91,7 +101,12 @@ export function FacePicker({
                   setOpen(false);
                 }}
               >
-                <img src={resolveImageUrl(face.iconUrl, images)} alt="" loading="lazy" />
+                <img
+                  src={resolveImageUrl(face.iconUrl, images)}
+                  alt=""
+                  data-loupe-label={`${character.name} · ${face.name || `표정 ${i + 1}`}`}
+                  loading="lazy"
+                />
                 <span>{face.name || `표정 ${i + 1}`}</span>
               </button>
             ))

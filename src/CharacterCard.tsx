@@ -18,6 +18,7 @@ export function CharacterAvatar({
       className="char-avatar-img"
       src={resolved}
       alt=""
+      data-loupe-label={fallback || undefined}
       width="44"
       height="44"
       loading="lazy"

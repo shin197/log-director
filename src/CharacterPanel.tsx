@@ -534,6 +534,7 @@ export function CharacterPanel({
                                       className="char-avatar-img"
                                       src={resolveImageUrl(f.iconUrl, p.images)}
                                       alt=""
+                                      data-loupe-label={`${activeDraft.name || '캐릭터'} · ${f.name || `표정 ${faceIdx + 1}`}`}
                                       width="36"
                                       height="36"
                                       loading="lazy"
