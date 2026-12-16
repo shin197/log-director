@@ -1422,7 +1422,7 @@ code {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: 72%;
+  /* max-width: 72%; */
   padding: 2px 9px;
   border-radius: var(--radius-sm);
   border: 1px dashed rgba(77, 184, 154, 0.42);
@@ -3994,6 +3994,7 @@ dialog::backdrop {
   border: 1px solid var(--border-subtle);
   cursor: pointer;
   user-select: none;
+  min-height: 42px;
   transition:
     border-color 0.1s ease,
     background-color 0.1s ease;

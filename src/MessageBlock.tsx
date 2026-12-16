@@ -398,7 +398,7 @@ export function MessageBlock({
           setOver(
             e.clientY <
               e.currentTarget.getBoundingClientRect().top +
-                e.currentTarget.clientHeight / 2
+              e.currentTarget.clientHeight / 2
               ? 'drop-before'
               : 'drop-after',
           );
@@ -497,10 +497,10 @@ export function MessageBlock({
               § {cSec.name || '섹션'}
             </span>
             <span className="section-boundary-count">
-              {collapsedSectionSummary.totalCount}개 접힘
+              {collapsedSectionSummary.totalCount}개
             </span>
           </span>
-          <span className="section-collapsed-preview">{previewSnippet}</span>
+          {/* <span className="section-collapsed-preview">{previewSnippet}</span> */}
         </div>
         <span className="section-boundary-line" aria-hidden="true" />
         {!cutMode && onBookmark && scene && (

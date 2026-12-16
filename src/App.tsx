@@ -497,10 +497,10 @@ function App() {
       channelScopedBlocks,
       collapsedOwner && !cutIds
         ? sectionRanges.map((r) =>
-            r.section.id === collapsedOwner.section.id
-              ? { ...r, section: { ...r.section, collapsed: undefined } }
-              : r,
-          )
+          r.section.id === collapsedOwner.section.id
+            ? { ...r, section: { ...r.section, collapsed: undefined } }
+            : r,
+        )
         : sectionRanges,
       false,
     ).visibleBlocks;
@@ -1760,17 +1760,18 @@ function App() {
                   </>}
                 </>
               )}
-              {selectedCount > 0 && !bulkEdit && !editingId && !cutIds && <>
+              {selectedCount > 0 && !bulkEdit && !editingId && !cutIds && sectionSelectionCheck.ok && <>
                 <button type="button" className="compact-btn" title="분할 (Alt+D)" onClick={() => requestOperation({ kind: 'split' }, false)}>분할</button>
                 <button
                   type="button"
                   className="compact-btn"
-                  disabled={!sectionSelectionCheck.ok}
-                  title={
-                    sectionSelectionCheck.ok
-                      ? '선택한 연속 메시지로 섹션 추가'
-                      : sectionSelectionCheck.reason
-                  }
+                  // disabled={!sectionSelectionCheck.ok}
+                  title='선택한 연속 메시지로 섹션 추가'
+                  // {
+                  //   sectionSelectionCheck.ok
+                  //     ? 
+                  //     : sectionSelectionCheck.reason
+                  // }
                   onClick={addSectionFromCurrentSelection}
                 >
                   ＋ 섹션
@@ -1951,8 +1952,8 @@ function App() {
                       const previewStr = isSpecialNode(parsedJumpTarget)
                         ? getNodeSummaryLabel(parsedJumpTarget)
                         : parsedJumpTarget.text ||
-                          parsedJumpTarget.diceResult ||
-                          '(빈 메시지)';
+                        parsedJumpTarget.diceResult ||
+                        '(빈 메시지)';
                       return previewStr.length > 32
                         ? previewStr.slice(0, 32) + '…'
                         : previewStr;
