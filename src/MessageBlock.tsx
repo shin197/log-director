@@ -12,6 +12,7 @@ import type {
   DividerPosition,
   ImageNodeSize,
   Scene,
+  Section,
 } from './core';
 import { DividerFields } from './DividerFields';
 import { notifyError } from './Toast';
@@ -103,6 +104,9 @@ export function MessageBlock({
   onJump,
   onEyedrop,
   scene,
+  section,
+  isSectionStart,
+  isSectionEnd,
   onBookmark,
   itemRef,
   lineNumber,
@@ -119,6 +123,9 @@ export function MessageBlock({
   onJump?: () => void;
   onEyedrop?: () => void;
   scene?: Scene;
+  section?: Section;
+  isSectionStart?: boolean;
+  isSectionEnd?: boolean;
   onBookmark?: () => void;
   itemRef?: (node: HTMLElement | null) => void;
   lineNumber?: number;
@@ -321,7 +328,7 @@ export function MessageBlock({
     <article
       ref={itemRef}
       data-message-id={b.id}
-      className={`log-message ${isSystem ? 'system' : ''} ${specialNode ? `log-node log-node-${nodeType}` : ''} ${hideAvatar ? 'no-avatar' : ''} ${selected ? 'selected' : ''} ${scene ? 'has-scene' : ''} ${cut ? 'is-cut' : ''} ${isEditing ? 'editing' : ''} ${isBulk ? 'bulk-rep' : ''} ${bulkTarget ? 'bulk-target' : ''} ${onJump ? 'has-jump' : ''} ${searchMatch ? 'search-match' : ''} ${dropClass}`}
+      className={`log-message ${isSystem ? 'system' : ''} ${specialNode ? `log-node log-node-${nodeType}` : ''} ${hideAvatar ? 'no-avatar' : ''} ${selected ? 'selected' : ''} ${scene ? 'has-scene' : ''} ${section ? 'in-section' : ''} ${isSectionStart ? 'is-section-start' : ''} ${isSectionEnd ? 'is-section-end' : ''} ${cut ? 'is-cut' : ''} ${isEditing ? 'editing' : ''} ${isBulk ? 'bulk-rep' : ''} ${bulkTarget ? 'bulk-target' : ''} ${onJump ? 'has-jump' : ''} ${searchMatch ? 'search-match' : ''} ${dropClass}`}
       style={articlePanelStyle}
       draggable={!isEditing && !bulkDisabled && !cutMode}
       onDragStart={(e) => {
@@ -1391,6 +1398,14 @@ export function MessageBlock({
             </button>
           )}
         </div>
+      )}
+      {isSectionStart && section && !isEditing && !bulkDisabled && (
+        <span
+          className="message-section-tag"
+          title={`섹션 시작: ${section.name || '섹션'}`}
+        >
+          § {section.name || '섹션'}
+        </span>
       )}
       {lineNumber !== undefined && !isEditing && !bulkDisabled && (
         <span

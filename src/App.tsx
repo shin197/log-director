@@ -29,10 +29,18 @@ import {
 } from './channels';
 import {
   addSceneForMessage,
+  addSectionFromSelection,
+  computeSectionRanges,
   findAdjacentScene,
+  findSectionSplitByNewScene,
   normalizeScenes,
+  normalizeSections,
+  reconcileSections,
   removeScene,
+  removeSection,
   updateSceneName,
+  updateSectionName,
+  validateSectionFromSelection,
 } from './scenes';
 import { SceneSidebar } from './SceneSidebar';
 import { TimelineScrollbarOverlay } from './TimelineScrollbarOverlay';
@@ -71,6 +79,7 @@ import {
   type Project,
   type Block,
   type Scene,
+  type Section,
   type QuickCharacterSlot,
 } from './core';
 import './style.css';
@@ -123,6 +132,7 @@ function App() {
   const [operation, setOperation] = useState<Operation | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingSceneId, setEditingSceneId] = useState<string | null>(null);
+  const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
   const [bulkEdit, setBulkEdit] = useState<BulkEditState | null>(null);
   const [bulkReplaceOpen, setBulkReplaceOpen] = useState(false);
   const [cutIds, setCutIds] = useState<Set<string> | null>(null);
@@ -138,6 +148,7 @@ function App() {
   } | null>(null);
   const [sceneBarOpen, setSceneBarOpen] = useState(true);
   const [focusSceneId, setFocusSceneId] = useState<string | null>(null);
+  const [focusSectionId, setFocusSectionId] = useState<string | null>(null);
   const [pendingRestore, setPendingRestore] = useState<AutosavePayload | null>(null);
   const pRef = useRef(p);
   pRef.current = p;
@@ -180,9 +191,20 @@ function App() {
   }
 
   const commit = (next: Project) => {
-    const withScenes: Project = next.scenes
-      ? { ...next, scenes: normalizeScenes(next.scenes, next.blocks) }
-      : next;
+    const normalizedScenes = next.scenes
+      ? normalizeScenes(next.scenes, next.blocks)
+      : undefined;
+    const normalizedSections =
+      next.sections !== undefined
+        ? next.sections === p.sections
+          ? reconcileSections(next.sections, normalizedScenes, p.blocks, next.blocks)
+          : normalizeSections(next.sections, normalizedScenes, next.blocks)
+        : undefined;
+    const withScenes: Project = {
+      ...next,
+      ...(normalizedScenes !== undefined ? { scenes: normalizedScenes } : {}),
+      ...(normalizedSections !== undefined ? { sections: normalizedSections } : {}),
+    };
     const normalized = internProjectImages(withScenes);
     const maxUndoSteps = Math.max(
       1,
@@ -352,10 +374,14 @@ function App() {
       return;
     }
 
+    const splitIdMap = new Map<string, string[]>();
     const ids = new Set<string>();
     const blocks = p.blocks.flatMap(block => {
       if (op.draft ? block.id !== op.draft.id : !selected.has(block.id)) return [block];
       const parts = splitBlock(op.draft ?? block, cursor ?? settings.splitMode ?? 'newline');
+      if (parts.length > 1) {
+        splitIdMap.set(block.id, parts.map((part) => part.id));
+      }
       for (const part of parts) ids.add(part.id);
       return parts;
     });
@@ -363,7 +389,14 @@ function App() {
       setNotice(cursor === undefined ? '분할 기준에 맞는 메시지가 없습니다.' : '본문 중간에 커서를 놓아 주세요.');
       return;
     }
-    commit({ ...p, blocks });
+    const nextSections = p.sections
+      ? reconcileSections(p.sections, p.scenes, p.blocks, blocks, splitIdMap)
+      : undefined;
+    commit({
+      ...p,
+      blocks,
+      ...(nextSections !== undefined ? { sections: nextSections } : {}),
+    });
     setEditingId(null);
     setSelected(ids);
     setNotice('분할로 메시지 ' + (blocks.length - p.blocks.length) + '개를 추가했습니다.');
@@ -446,27 +479,82 @@ function App() {
     setNotice(`‘${scene.name || '장면'}’ 장면으로 이동했습니다.`);
   }
 
+  function jumpToSection(section: Section) {
+    let targetIndex = visible.findIndex((b) => b.id === section.startMessageId);
+    if (targetIndex < 0) {
+      const fullIndex = p.blocks.findIndex((b) => b.id === section.startMessageId);
+      if (fullIndex < 0) return;
+      if (
+        channelFilter !== CHANNEL_FILTER_ALL &&
+        !channelScopedBlocks.some((b) => b.id === section.startMessageId)
+      ) {
+        setChannelFilter(CHANNEL_FILTER_ALL);
+      }
+      disableSearch();
+      targetIndex = fullIndex;
+    }
+    setEditingId(null);
+    setBulkEdit(null);
+    setSelected(new Set([section.startMessageId]));
+    if (cutIds) setPasteTarget({ id: section.startMessageId, after: true });
+    pendingFocus.current = { id: section.startMessageId, direction: 1, top: true };
+    scrollToIndex(targetIndex, 'start');
+    setNotice(`‘${section.name || '섹션'}’ 섹션으로 이동했습니다.`);
+  }
+
   function bookmarkMessage(messageId: string) {
     if (cutIds || bulkEdit) return;
     setEditingId(null);
-    const {
-      scenes: nextScenes,
-      added,
-      existing,
-    } = addSceneForMessage(p.scenes, p.blocks, messageId);
-    setSceneBarOpen(true);
+    const existing = normalizeScenes(p.scenes, p.blocks).find(
+      (s) => s.messageId === messageId,
+    );
     if (existing) {
+      setSceneBarOpen(true);
+      setEditingSectionId(null);
       setFocusSceneId(existing.id);
       setEditingSceneId(existing.id);
       setNotice(`‘${existing.name || '장면'}’ 장면 이름을 편집합니다.`);
       return;
     }
+
+    const conflictSection = findSectionSplitByNewScene(
+      p.sections,
+      p.scenes,
+      p.blocks,
+      messageId,
+    );
+    if (conflictSection) {
+      if (
+        !confirm(
+          `이 위치는 ‘${conflictSection.name || '섹션'}’ 섹션 내부입니다.\n새 장면을 만들면 해당 섹션이 삭제됩니다. 삭제하고 장면을 만들까요?`,
+        )
+      ) {
+        return;
+      }
+    }
+
+    const { scenes: nextScenes, added } = addSceneForMessage(
+      p.scenes,
+      p.blocks,
+      messageId,
+    );
+    setSceneBarOpen(true);
     if (added) {
-      commit({ ...p, scenes: nextScenes });
+      const nextSections = conflictSection
+        ? removeSection(p.sections, nextScenes, p.blocks, conflictSection.id)
+        : p.sections;
+      commit({
+        ...p,
+        scenes: nextScenes,
+        ...(nextSections !== undefined ? { sections: nextSections } : {}),
+      });
+      setEditingSectionId(null);
       setFocusSceneId(added.id);
       setEditingSceneId(added.id);
       setNotice(
-        `‘${added.name}’ 장면을 등록했습니다. 우측 장면 바에서 이름을 수정하세요.`,
+        conflictSection
+          ? `‘${conflictSection.name || '섹션'}’ 섹션을 삭제하고 ‘${added.name}’ 장면을 등록했습니다.`
+          : `‘${added.name}’ 장면을 등록했습니다. 우측 장면 바에서 이름을 수정하세요.`,
       );
     }
   }
@@ -475,6 +563,7 @@ function App() {
     setSelected(new Set());
     setEditingId(null);
     setEditingSceneId(null);
+    setEditingSectionId(null);
     setBulkEdit(null);
     setBulkReplaceOpen(false);
     setCutIds(null);
@@ -1026,6 +1115,56 @@ function App() {
     () => new Map(normalizeScenes(p.scenes, p.blocks).map((s) => [s.messageId, s])),
     [p.scenes, p.blocks],
   );
+  const sectionInfoByMessageId = useMemo(() => {
+    const map = new Map<
+      string,
+      { section: Section; isStart: boolean; isEnd: boolean }
+    >();
+    const ranges = computeSectionRanges(p.sections, p.scenes, p.blocks);
+    for (const r of ranges) {
+      for (const id of r.blockIds) {
+        map.set(id, {
+          section: r.section,
+          isStart: id === r.section.startMessageId,
+          isEnd: id === r.section.endMessageId,
+        });
+      }
+    }
+    return map;
+  }, [p.sections, p.scenes, p.blocks]);
+  const sectionSelectionCheck = useMemo(
+    () =>
+      validateSectionFromSelection(
+        p.sections,
+        p.scenes,
+        p.blocks,
+        visible,
+        selected,
+      ),
+    [p.sections, p.scenes, p.blocks, visible, selected],
+  );
+
+  function addSectionFromCurrentSelection() {
+    if (cutIds || bulkEdit || editingId) return;
+    const { sections: nextSections, added, reason } = addSectionFromSelection(
+      p.sections,
+      p.scenes,
+      p.blocks,
+      visible,
+      selected,
+    );
+    if (!added) {
+      if (reason) setNotice(reason);
+      return;
+    }
+    commit({ ...p, sections: nextSections });
+    setSceneBarOpen(true);
+    setEditingSceneId(null);
+    setEditingId(null);
+    setFocusSectionId(added.id);
+    setEditingSectionId(added.id);
+    setNotice(`‘${added.name}’ 섹션을 등록했습니다. 우측 장면 바에서 이름을 수정하세요.`);
+  }
 
   const bulkTargetBlocks = bulkEdit
     ? p.blocks.filter((b) => bulkEdit.selectedIds.has(b.id))
@@ -1379,6 +1518,19 @@ function App() {
               )}
               {selectedCount > 0 && !bulkEdit && !editingId && !cutIds && <>
                 <button type="button" className="compact-btn" title="분할 (Alt+D)" onClick={() => requestOperation({ kind: 'split' }, false)}>분할</button>
+                <button
+                  type="button"
+                  className="compact-btn"
+                  disabled={!sectionSelectionCheck.ok}
+                  title={
+                    sectionSelectionCheck.ok
+                      ? '선택한 연속 메시지로 섹션 추가'
+                      : sectionSelectionCheck.reason
+                  }
+                  onClick={addSectionFromCurrentSelection}
+                >
+                  ＋ 섹션
+                </button>
               </>}
 
               {/* 치환: 메시지 선택 시 나타남 */}
@@ -1686,6 +1838,7 @@ function App() {
                       const isBulkRep = bulkEdit?.repId === b.id;
                       const displayBlock =
                         isBulkTarget && bulkEdit ? applyBulkPatch(b, bulkEdit) : b;
+                      const sectionInfo = sectionInfoByMessageId.get(b.id);
 
                       return (
                         <MessageBlock
@@ -1701,6 +1854,7 @@ function App() {
                             if (bulkEdit || cutIds) return;
                             if (value) {
                               setEditingSceneId(null);
+                              setEditingSectionId(null);
                             }
                             setEditingId(value ? b.id : null);
                           }}
@@ -1773,6 +1927,9 @@ function App() {
                           }
                           onEyedrop={() => eyedropBlock(b)}
                           scene={sceneByMessageId.get(b.id)}
+                          section={sectionInfo?.section}
+                          isSectionStart={sectionInfo?.isStart}
+                          isSectionEnd={sectionInfo?.isEnd}
                           onBookmark={
                             !bulkEdit && !cutIds ? () => bookmarkMessage(b.id) : undefined
                           }
@@ -1852,29 +2009,40 @@ function App() {
               open={sceneBarOpen}
               onToggleOpen={() => setSceneBarOpen((v) => !v)}
               scenes={p.scenes ?? []}
+              sections={p.sections ?? []}
               blocks={p.blocks}
               activeMessageId={cursorId.current ?? [...selected].at(-1) ?? null}
               canAddFromSelection={
-                !cutIds && !bulkEdit && Boolean(cursorId.current || selected.size > 0)
+                !cutIds && !bulkEdit && !editingId && sectionSelectionCheck.ok
+              }
+              addSectionTitle={
+                sectionSelectionCheck.ok
+                  ? '선택한 연속 메시지로 섹션 추가'
+                  : sectionSelectionCheck.reason
               }
               editingSceneId={editingSceneId}
               onEditingSceneChange={(sceneId) => {
                 if (sceneId) {
                   setEditingId(null);
                   setBulkEdit(null);
+                  setEditingSectionId(null);
                 }
                 setEditingSceneId(sceneId);
               }}
               focusSceneId={focusSceneId}
               onClearFocusScene={() => setFocusSceneId(null)}
-              onAddFromSelection={() => {
-                const targetId = cursorId.current ?? [...selected].at(-1);
-                if (!targetId) {
-                  setNotice('장면을 등록할 메시지를 먼저 선택하세요.');
-                  return;
+              editingSectionId={editingSectionId}
+              onEditingSectionChange={(sectionId) => {
+                if (sectionId) {
+                  setEditingId(null);
+                  setBulkEdit(null);
+                  setEditingSceneId(null);
                 }
-                bookmarkMessage(targetId);
+                setEditingSectionId(sectionId);
               }}
+              focusSectionId={focusSectionId}
+              onClearFocusSection={() => setFocusSectionId(null)}
+              onAddFromSelection={addSectionFromCurrentSelection}
               onSelectScene={(scene) => jumpToScene(scene)}
               onRenameScene={(sceneId, name) =>
                 commit({
@@ -1891,6 +2059,23 @@ function App() {
                   setEditingSceneId(null);
                 }
                 setNotice('장면 북마크를 삭제했습니다.');
+              }}
+              onSelectSection={(section) => jumpToSection(section)}
+              onRenameSection={(sectionId, name) =>
+                commit({
+                  ...p,
+                  sections: updateSectionName(p.sections, p.scenes, p.blocks, sectionId, name),
+                })
+              }
+              onRemoveSection={(sectionId) => {
+                commit({
+                  ...p,
+                  sections: removeSection(p.sections, p.scenes, p.blocks, sectionId),
+                });
+                if (editingSectionId === sectionId) {
+                  setEditingSectionId(null);
+                }
+                setNotice('섹션을 삭제했습니다.');
               }}
             />
           </div>

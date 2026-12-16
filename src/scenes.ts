@@ -1,4 +1,4 @@
-import type { Block, Scene } from './core.ts';
+import type { Block, Scene, Section } from './core.ts';
 
 export type SceneRange = {
   scene: Scene;
@@ -7,6 +7,30 @@ export type SceneRange = {
   count: number;
   blockIds: Set<string>;
 };
+
+export type SectionRange = {
+  section: Section;
+  scene: Scene;
+  startIndex: number;
+  endIndex: number;
+  count: number;
+  blockIds: Set<string>;
+};
+
+export type SelectionSectionCheck =
+  | {
+      ok: true;
+      scene: Scene;
+      startMessageId: string;
+      endMessageId: string;
+      startIndex: number;
+      endIndex: number;
+      count: number;
+    }
+  | {
+      ok: false;
+      reason: string;
+    };
 
 /**
  * Normalizes scenes: keeps only scenes whose messageId exists in blocks,
@@ -152,4 +176,342 @@ export function findAdjacentScene(
     }
     return ranges[0].scene;
   }
+}
+
+/**
+ * Normalizes sections: keeps only valid non-overlapping sections that reside
+ * completely within a single scene, ordered by block position.
+ */
+export function normalizeSections(
+  sections: Section[] | undefined,
+  scenes: Scene[] | undefined,
+  blocks: Block[],
+): Section[] {
+  if (!sections?.length || !scenes?.length || !blocks.length) return [];
+  const sceneRanges = computeSceneRanges(scenes, blocks);
+  if (!sceneRanges.length) return [];
+
+  const blockIndex = new Map<string, number>();
+  blocks.forEach((b, i) => blockIndex.set(b.id, i));
+
+  const sceneByBlockId = new Map<string, SceneRange>();
+  for (const r of sceneRanges) {
+    for (const id of r.blockIds) {
+      sceneByBlockId.set(id, r);
+    }
+  }
+
+  const seenIds = new Set<string>();
+  const candidates: { section: Section; startIndex: number; endIndex: number }[] = [];
+
+  for (const s of sections) {
+    if (
+      !s ||
+      typeof s.id !== 'string' ||
+      !s.id ||
+      typeof s.startMessageId !== 'string' ||
+      typeof s.endMessageId !== 'string'
+    ) {
+      continue;
+    }
+    if (seenIds.has(s.id)) continue;
+    const startIndex = blockIndex.get(s.startMessageId);
+    const endIndex = blockIndex.get(s.endMessageId);
+    if (startIndex === undefined || endIndex === undefined || startIndex > endIndex) {
+      continue;
+    }
+    const startScene = sceneByBlockId.get(s.startMessageId);
+    const endScene = sceneByBlockId.get(s.endMessageId);
+    if (!startScene || !endScene || startScene.scene.id !== endScene.scene.id) {
+      continue;
+    }
+    seenIds.add(s.id);
+    candidates.push({
+      section: {
+        id: s.id,
+        name: typeof s.name === 'string' ? s.name : '섹션',
+        startMessageId: s.startMessageId,
+        endMessageId: s.endMessageId,
+      },
+      startIndex,
+      endIndex,
+    });
+  }
+
+  candidates.sort((a, b) => a.startIndex - b.startIndex || a.endIndex - b.endIndex);
+
+  const accepted: Section[] = [];
+  let lastEndIndex = -1;
+  for (const item of candidates) {
+    if (item.startIndex <= lastEndIndex) continue;
+    accepted.push(item.section);
+    lastEndIndex = item.endIndex;
+  }
+  return accepted;
+}
+
+/**
+ * Reconciles sections after block deletions, splits, or scene edits:
+ * contracts deleted endpoints to surviving inner messages and drops sections
+ * that no longer belong cleanly to a single scene.
+ */
+export function reconcileSections(
+  prevSections: Section[] | undefined,
+  scenes: Scene[] | undefined,
+  prevBlocks: Block[],
+  nextBlocks: Block[],
+  splitIdMap?: Map<string, string[]>,
+): Section[] {
+  if (!prevSections?.length || !scenes?.length || !nextBlocks.length) return [];
+
+  const prevIndex = new Map<string, number>();
+  prevBlocks.forEach((b, i) => prevIndex.set(b.id, i));
+  const nextIds = new Set(nextBlocks.map((b) => b.id));
+
+  const adjusted: Section[] = [];
+  for (const rawSection of prevSections) {
+    if (!rawSection) continue;
+    let sec = rawSection;
+    if (splitIdMap?.size) {
+      const splitEndParts = splitIdMap.get(sec.endMessageId);
+      if (splitEndParts && splitEndParts.length > 1) {
+        sec = { ...sec, endMessageId: splitEndParts[splitEndParts.length - 1] };
+      }
+    }
+
+    if (nextIds.has(sec.startMessageId) && nextIds.has(sec.endMessageId)) {
+      adjusted.push(sec);
+      continue;
+    }
+
+    const oldStart = prevIndex.get(sec.startMessageId);
+    const oldEnd = prevIndex.get(sec.endMessageId);
+    if (oldStart === undefined || oldEnd === undefined || oldStart > oldEnd) {
+      continue;
+    }
+
+    let firstSurviving: string | null = null;
+    let lastSurviving: string | null = null;
+    for (let i = oldStart; i <= oldEnd; i++) {
+      const id = prevBlocks[i]?.id;
+      if (!id || !nextIds.has(id)) continue;
+      if (!firstSurviving) firstSurviving = id;
+      lastSurviving = id;
+    }
+    if (firstSurviving && lastSurviving) {
+      adjusted.push({
+        ...sec,
+        startMessageId: firstSurviving,
+        endMessageId: lastSurviving,
+      });
+    }
+  }
+
+  return normalizeSections(adjusted, scenes, nextBlocks);
+}
+
+export function computeSectionRanges(
+  sections: Section[] | undefined,
+  scenes: Scene[] | undefined,
+  blocks: Block[],
+): SectionRange[] {
+  const ordered = normalizeSections(sections, scenes, blocks);
+  if (!ordered.length) return [];
+
+  const sceneRanges = computeSceneRanges(scenes, blocks);
+  const blockIndex = new Map<string, number>();
+  blocks.forEach((b, i) => blockIndex.set(b.id, i));
+
+  const sceneByBlockId = new Map<string, Scene>();
+  for (const r of sceneRanges) {
+    for (const id of r.blockIds) {
+      sceneByBlockId.set(id, r.scene);
+    }
+  }
+
+  const ranges: SectionRange[] = [];
+  for (const section of ordered) {
+    const startIndex = blockIndex.get(section.startMessageId);
+    const endIndex = blockIndex.get(section.endMessageId);
+    const scene = sceneByBlockId.get(section.startMessageId);
+    if (startIndex === undefined || endIndex === undefined || !scene) continue;
+    const blockIds = new Set<string>();
+    for (let i = startIndex; i <= endIndex; i++) {
+      if (blocks[i]) blockIds.add(blocks[i].id);
+    }
+    ranges.push({
+      section,
+      scene,
+      startIndex,
+      endIndex,
+      count: Math.max(0, endIndex - startIndex + 1),
+      blockIds,
+    });
+  }
+  return ranges;
+}
+
+export function validateSectionFromSelection(
+  sections: Section[] | undefined,
+  scenes: Scene[] | undefined,
+  blocks: Block[],
+  visibleBlocks: Block[],
+  selectedIds: Set<string>,
+): SelectionSectionCheck {
+  if (selectedIds.size === 0) {
+    return { ok: false, reason: '섹션으로 묶을 연속된 메시지를 먼저 선택하세요.' };
+  }
+
+  const visibleSelectedIndices: number[] = [];
+  for (let i = 0; i < visibleBlocks.length; i++) {
+    if (selectedIds.has(visibleBlocks[i].id)) {
+      visibleSelectedIndices.push(i);
+    }
+  }
+  if (visibleSelectedIndices.length !== selectedIds.size) {
+    return {
+      ok: false,
+      reason: '현재 화면에 표시되지 않는 선택 메시지가 포함되어 있습니다.',
+    };
+  }
+
+  const vStart = visibleSelectedIndices[0];
+  const vEnd = visibleSelectedIndices[visibleSelectedIndices.length - 1];
+  if (vEnd - vStart + 1 !== visibleSelectedIndices.length) {
+    return { ok: false, reason: '연속된 메시지를 선택해야 섹션을 만들 수 있습니다.' };
+  }
+
+  const startMessageId = visibleBlocks[vStart]?.id;
+  const endMessageId = visibleBlocks[vEnd]?.id;
+  if (!startMessageId || !endMessageId) {
+    return { ok: false, reason: '선택한 메시지를 찾을 수 없습니다.' };
+  }
+
+  const blockIndex = new Map<string, number>();
+  blocks.forEach((b, i) => blockIndex.set(b.id, i));
+  const startIndex = blockIndex.get(startMessageId);
+  const endIndex = blockIndex.get(endMessageId);
+  if (startIndex === undefined || endIndex === undefined || startIndex > endIndex) {
+    return { ok: false, reason: '선택한 메시지 구간이 올바르지 않습니다.' };
+  }
+
+  const sceneRanges = computeSceneRanges(scenes, blocks);
+  if (!sceneRanges.length) {
+    return {
+      ok: false,
+      reason: '등록된 장면이 없습니다. 먼저 ★ 버튼으로 장면을 등록하세요.',
+    };
+  }
+
+  const startScene = sceneRanges.find(
+    (r) => startIndex >= r.startIndex && startIndex <= r.endIndex,
+  );
+  const endScene = sceneRanges.find(
+    (r) => endIndex >= r.startIndex && endIndex <= r.endIndex,
+  );
+  if (!startScene || !endScene) {
+    return { ok: false, reason: '장면이 시작된 구간 안에서만 섹션을 만들 수 있습니다.' };
+  }
+  if (startScene.scene.id !== endScene.scene.id) {
+    return {
+      ok: false,
+      reason: '서로 다른 장면에 걸친 메시지는 섹션으로 묶을 수 없습니다.',
+    };
+  }
+
+  const sectionRanges = computeSectionRanges(sections, scenes, blocks);
+  const overlap = sectionRanges.find(
+    (r) => r.startIndex <= endIndex && startIndex <= r.endIndex,
+  );
+  if (overlap) {
+    return {
+      ok: false,
+      reason: `이미 등록된 ‘${overlap.section.name || '섹션'}’ 섹션과 구간이 겹칩니다.`,
+    };
+  }
+
+  return {
+    ok: true,
+    scene: startScene.scene,
+    startMessageId,
+    endMessageId,
+    startIndex,
+    endIndex,
+    count: endIndex - startIndex + 1,
+  };
+}
+
+export function addSectionFromSelection(
+  sections: Section[] | undefined,
+  scenes: Scene[] | undefined,
+  blocks: Block[],
+  visibleBlocks: Block[],
+  selectedIds: Set<string>,
+  customName?: string,
+): { sections: Section[]; added: Section | null; reason: string | null } {
+  const existing = normalizeSections(sections, scenes, blocks);
+  const check = validateSectionFromSelection(
+    existing,
+    scenes,
+    blocks,
+    visibleBlocks,
+    selectedIds,
+  );
+  if (!check.ok) {
+    return { sections: existing, added: null, reason: check.reason };
+  }
+
+  let nextNum = existing.length + 1;
+  while (existing.some((s) => s.name === `섹션 ${nextNum}`)) {
+    nextNum++;
+  }
+  const added: Section = {
+    id: crypto.randomUUID(),
+    name: customName?.trim() || `섹션 ${nextNum}`,
+    startMessageId: check.startMessageId,
+    endMessageId: check.endMessageId,
+  };
+  return {
+    sections: normalizeSections([...existing, added], scenes, blocks),
+    added,
+    reason: null,
+  };
+}
+
+export function updateSectionName(
+  sections: Section[] | undefined,
+  scenes: Scene[] | undefined,
+  blocks: Block[],
+  sectionId: string,
+  name: string,
+): Section[] {
+  return normalizeSections(sections, scenes, blocks).map((s) =>
+    s.id === sectionId ? { ...s, name } : s,
+  );
+}
+
+export function removeSection(
+  sections: Section[] | undefined,
+  scenes: Scene[] | undefined,
+  blocks: Block[],
+  sectionId: string,
+): Section[] {
+  return normalizeSections(sections, scenes, blocks).filter((s) => s.id !== sectionId);
+}
+
+/**
+ * Returns the existing section that would be split across two scenes if a new
+ * scene bookmark were created at `messageId`, or null if no split occurs.
+ */
+export function findSectionSplitByNewScene(
+  sections: Section[] | undefined,
+  scenes: Scene[] | undefined,
+  blocks: Block[],
+  messageId: string,
+): Section | null {
+  const idx = blocks.findIndex((b) => b.id === messageId);
+  if (idx < 0) return null;
+  const ranges = computeSectionRanges(sections, scenes, blocks);
+  const hit = ranges.find((r) => r.startIndex < idx && idx <= r.endIndex);
+  return hit ? hit.section : null;
 }

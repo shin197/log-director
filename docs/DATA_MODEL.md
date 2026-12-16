@@ -12,10 +12,15 @@ Project = {
   original: { name: string; raw: string } | null;
   blocks: Block[];
   characters?: Character[];
+  scenes?: Scene[];
+  sections?: Section[];
+  styles?: ProjectStyles;
   display?: DisplaySettings;
   expressions?: { speaker: string; iconUrl: string; name: string }[];
 }
 ```
+
+`Scene`은 시작 `messageId`만 저장하며 다음 장면 직전까지를 범위로 가집니다. `Section`(서브장면)은 `{id, name, startMessageId, endMessageId}` 구조로 **단일 장면 안에 속하는 서로 겹치지 않는 연속 구간**을 정의합니다. 장면이 삭제되어 소속 장면이 없어지면 섹션도 제거되며, 섹션 양 끝 메시지가 삭제되면 남은 내부 메시지로 구간이 수축(모두 삭제되면 제거)됩니다.
 
 `expressions`는 이전 형식의 호환용 필드입니다. 새 표정 정보는 characters의 faces에 저장합니다. 버전 1에서 선택 필드를 추가해 왔으므로 호환 처리는 이름만 보고 추정하지 말고 실제 필드 존재 여부를 검사합니다.
 

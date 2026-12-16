@@ -4,7 +4,7 @@ import { exportLog, type ExportFormat } from './export';
 import { collectChannels } from './channels';
 import { resolveImageUrl } from './imagePool';
 import { compileQuery, sanitizeLiveQuery } from './query';
-import { computeSceneRanges } from './scenes';
+import { computeSceneRanges, computeSectionRanges } from './scenes';
 import { SearchBar } from './SearchBar';
 
 const formats: {
@@ -91,6 +91,17 @@ export function ExportDialog({
     const filteredIds = new Set(filteredBlocks.map((b) => b.id));
     return ranges.filter((r) => [...r.blockIds].some((id) => filteredIds.has(id))).length;
   }, [project.scenes, project.blocks, filteredBlocks]);
+
+  const exportedSectionCount = useMemo(() => {
+    const ranges = computeSectionRanges(
+      project.sections ?? [],
+      project.scenes ?? [],
+      project.blocks,
+    );
+    if (!ranges.length) return 0;
+    const filteredIds = new Set(filteredBlocks.map((b) => b.id));
+    return ranges.filter((r) => [...r.blockIds].some((id) => filteredIds.has(id))).length;
+  }, [project.sections, project.scenes, project.blocks, filteredBlocks]);
 
   useEffect(() => {
     if (!encodeBase64) {
@@ -262,7 +273,7 @@ export function ExportDialog({
             {format === 'html' && (
               <label
                 className="check-field"
-                title="북마크된 장면을 상단 목차로 정리하고, 각 장면 마커에 이전/다음 장면 이동 버튼을 추가합니다."
+                title="북마크된 장면과 하위 섹션을 상단 목차로 정리하고, 장면 이동 버튼 및 섹션 접기/펼치기(<details>)를 추가합니다."
               >
                 <input
                   type="checkbox"
@@ -272,7 +283,13 @@ export function ExportDialog({
                 <span>
                   목차{' '}
                   <small className="muted-note">
-                    ({exportedSceneCount > 0 ? `장면 ${exportedSceneCount}개` : '장면 없음'})
+                    (
+                    {exportedSceneCount > 0
+                      ? exportedSectionCount > 0
+                        ? `장면 ${exportedSceneCount}개 · 섹션 ${exportedSectionCount}개`
+                        : `장면 ${exportedSceneCount}개`
+                      : '장면 없음'}
+                    )
                   </small>
                 </span>
               </label>

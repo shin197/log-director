@@ -1518,10 +1518,17 @@ test('moveCharacter는 드래그 순서 변경 시 원본 불변성과 객체 �
 
 import {
   addSceneForMessage,
+  addSectionFromSelection,
   computeSceneRanges,
+  computeSectionRanges,
   findAdjacentScene,
+  findSectionSplitByNewScene,
+  normalizeSections,
+  reconcileSections,
   removeScene,
+  removeSection,
   updateSceneName,
+  updateSectionName,
 } from './scenes.ts';
 
 test('장면(북마크): 단일 메시지 중복 방지, 구간 계산, scene: 검색 필터, 이전/다음 전환', () => {
@@ -3196,14 +3203,20 @@ test('특수 노드(이미지·구분선 통합): 없음/여백 vh(%)/위치/전
   assert.equal(reparsedJson.blocks[7].nodeData?.dividerStyle, 'bracket');
 
   const mdOut = exportLog(withNodes, 'md');
-  assert.ok(mdOut.includes('![저택 지도]('));
+  assert.ok(!mdOut.includes('저택 지도'));
+  assert.ok(!mdOut.includes('외부 사진'));
+  assert.ok(!mdOut.includes('data:image/'));
+  assert.ok(!mdOut.includes(extImgUrl));
   assert.ok(mdOut.includes('*2일차 밤*'));
   assert.ok(mdOut.includes('*잠시 후\n둘째 줄*'));
   assert.ok(mdOut.includes('> 인용 첫 줄\n> 둘째 줄'));
   assert.ok(mdOut.includes('[ 괄호 첫 줄\n둘째 줄 ]'));
 
   const txtOut = exportLog(withNodes, 'txt');
-  assert.ok(txtOut.includes('[이미지] 저택 지도'));
+  assert.ok(!txtOut.includes('저택 지도'));
+  assert.ok(!txtOut.includes('외부 사진'));
+  assert.ok(!txtOut.includes('data:image/'));
+  assert.ok(!txtOut.includes(extImgUrl));
   assert.ok(txtOut.includes('──────── 2일차 밤 ────────'));
   assert.ok(txtOut.includes('잠시 후'));
   assert.ok(txtOut.includes('“인용 첫 줄\n둘째 줄”'));
@@ -3227,4 +3240,172 @@ test('특수 노드(이미지·구분선 통합): 없음/여백 vh(%)/위치/전
   assert.equal(reverted.dividerColor, undefined);
   assert.equal(reverted.dividerPosition, undefined);
   assert.equal(reverted.spacerHeight, 40);
+});
+
+test('섹션(서브장면): 생성 규칙, 숨겨진 다른 채널 포함, 수축, 장면 충돌, project.json 왕복 및 HTML 목차/details 내보내기', () => {
+  const proj = parse(
+    JSON.stringify({
+      title: '섹션 테스트',
+      messages: [
+        { type: 'normal', speaker: 'A', channelName: '메인', text: '장면 전' },
+        { type: 'normal', speaker: 'A', channelName: '메인', text: '1장 시작' },
+        { type: 'normal', speaker: 'B', channelName: '메인', text: '조사 시작' },
+        { type: 'normal', speaker: 'GM', channelName: '잡담', text: '중간 잡담' },
+        { type: 'normal', speaker: 'A', channelName: '메인', text: '조사 끝' },
+        { type: 'normal', speaker: 'A', channelName: '메인', text: '1장 일반 대사' },
+        { type: 'normal', speaker: 'GM', channelName: '메인', text: '2장 시작' },
+        { type: 'normal', speaker: 'B', channelName: '메인', text: '2장 끝' },
+      ],
+    }),
+    'sections.json',
+  );
+  const blocks = proj.blocks;
+
+  // 1) 장면이 없으면 섹션 생성 불가
+  const noSceneRes = addSectionFromSelection([], [], blocks, blocks, new Set([blocks[2].id]));
+  assert.equal(noSceneRes.added, null);
+
+  // 장면 등록: #2(1장), #7(2장)
+  const s1 = addSceneForMessage([], blocks, blocks[1].id, '1장 탐색');
+  const s2 = addSceneForMessage(s1.scenes, blocks, blocks[6].id, '2장 결전');
+  const scenes = s2.scenes;
+
+  // 2) 첫 장면 이전 구간, 서로 다른 장면 걸침, 비연속 선택 차단
+  assert.equal(
+    addSectionFromSelection([], scenes, blocks, blocks, new Set([blocks[0].id])).added,
+    null,
+  );
+  assert.equal(
+    addSectionFromSelection(
+      [],
+      scenes,
+      blocks,
+      blocks,
+      new Set([blocks[5].id, blocks[6].id]),
+    ).added,
+    null,
+  );
+  assert.equal(
+    addSectionFromSelection(
+      [],
+      scenes,
+      blocks,
+      blocks,
+      new Set([blocks[2].id, blocks[4].id]),
+    ).added,
+    null,
+  );
+
+  // 3) 채널 필터로 중간 '잡담'(#4)이 숨겨져 있어도 연속 선택 시 같은 구간으로 묶임
+  const mainOnlyVisible = blocks.filter((b) => b.channel === '메인');
+  const sec1Res = addSectionFromSelection(
+    [],
+    scenes,
+    blocks,
+    mainOnlyVisible,
+    new Set([blocks[2].id, blocks[4].id]),
+    '서재 조사',
+  );
+  assert.ok(sec1Res.added);
+  assert.equal(sec1Res.added.startMessageId, blocks[2].id);
+  assert.equal(sec1Res.added.endMessageId, blocks[4].id);
+
+  // 겹침 차단
+  const overlapRes = addSectionFromSelection(
+    sec1Res.sections,
+    scenes,
+    blocks,
+    blocks,
+    new Set([blocks[4].id, blocks[5].id]),
+  );
+  assert.equal(overlapRes.added, null);
+
+  // 2장에도 섹션 추가 (#7~#8)
+  const sec2Res = addSectionFromSelection(
+    sec1Res.sections,
+    scenes,
+    blocks,
+    blocks,
+    new Set([blocks[6].id, blocks[7].id]),
+    '보스전',
+  );
+  assert.ok(sec2Res.added);
+  let sections = sec2Res.sections;
+  assert.equal(sections.length, 2);
+
+  // 이름 수정 및 구간 확인 (서재 조사는 숨겨진 잡담 포함 3개)
+  sections = updateSectionName(sections, scenes, blocks, sec1Res.added.id, '서재 수색');
+  const secRanges = computeSectionRanges(sections, scenes, blocks);
+  assert.equal(secRanges[0].section.name, '서재 수색');
+  assert.equal(secRanges[0].count, 3);
+  assert.equal(secRanges[0].scene.id, scenes[0].id);
+
+  // 4) 새 장면 생성 충돌: 섹션 시작(#3, blocks[2])은 충돌 없이 이동, 내부(#4, blocks[3])는 삭제 경고 대상
+  assert.equal(findSectionSplitByNewScene(sections, scenes, blocks, blocks[2].id), null);
+  assert.equal(
+    findSectionSplitByNewScene(sections, scenes, blocks, blocks[3].id)?.id,
+    sec1Res.added.id,
+  );
+  assert.equal(
+    findSectionSplitByNewScene(sections, scenes, blocks, blocks[4].id)?.id,
+    sec1Res.added.id,
+  );
+
+  // 5) 양 끝 메시지 삭제 시 수축 / 모두 삭제 시 제거 / 장면 모두 삭제 시 섹션도 제거
+  const afterDeleteEnds = blocks.filter(
+    (b) => b.id !== blocks[2].id && b.id !== blocks[4].id,
+  );
+  const shrunk = reconcileSections(sections, scenes, blocks, afterDeleteEnds);
+  assert.equal(shrunk.length, 2);
+  assert.equal(shrunk[0].startMessageId, blocks[3].id);
+  assert.equal(shrunk[0].endMessageId, blocks[3].id);
+
+  const afterRemoveAllScenes = normalizeSections(sections, [], blocks);
+  assert.equal(afterRemoveAllScenes.length, 0);
+
+  // 6) project.json 저장·재열기 왕복 보존
+  const withSectionsProject = {
+    ...proj,
+    scenes,
+    sections,
+  };
+  const reparsedProj = parse(JSON.stringify(withSectionsProject), 'test.project.json');
+  assert.equal(reparsedProj.sections?.length, 2);
+  assert.equal(reparsedProj.sections?.[0].name, '서재 수색');
+
+  // 7) 내보내기: HTML 목차 OFF / TXT / MD / JSON에는 섹션 미포함
+  const htmlPlain = exportLog(withSectionsProject, 'html', { includeSceneToc: false });
+  assert.ok(!htmlPlain.includes('<details'));
+  assert.ok(!htmlPlain.includes('scene-section'));
+  assert.ok(!exportLog(withSectionsProject, 'txt').includes('서재 수색'));
+  assert.ok(!exportLog(withSectionsProject, 'md').includes('서재 수색'));
+  assert.ok(!exportLog(withSectionsProject, 'json').includes('서재 수색'));
+
+  // 8) HTML 목차 ON: 헤더 목차 하위항목 + 기본 펼침(<details open>) + <summary>
+  const htmlWithToc = exportLog(withSectionsProject, 'html', { includeSceneToc: true });
+  assert.ok(htmlWithToc.includes('scene-toc-sublist'));
+  assert.ok(htmlWithToc.includes('href="#section-1-1"'));
+  assert.ok(htmlWithToc.includes('href="#section-2-1"'));
+  assert.ok(htmlWithToc.includes('<details id="section-1-1" class="scene-section" open>'));
+  assert.ok(htmlWithToc.includes('<summary class="scene-section-summary">'));
+  assert.ok(htmlWithToc.includes('서재 수색'));
+  assert.ok(htmlWithToc.includes('보스전'));
+
+  // HTML 재불러오기 시 원본 8개 블록 그대로 복원
+  const reimportedHtml = parse(htmlWithToc, 'sections.html');
+  assert.equal(reimportedHtml.blocks.length, 8);
+
+  // 9) 필터링 내보내기 수축: in:잡담 필터 시 서재 수색은 1개(잡담)만 남고 보스전은 제외
+  const filteredHtml = exportLog(withSectionsProject, 'html', {
+    query: 'in:잡담',
+    includeSceneToc: true,
+  });
+  assert.ok(filteredHtml.includes('<details id="section-1-1" class="scene-section" open>'));
+  assert.ok(filteredHtml.includes('서재 수색'));
+  assert.ok(!filteredHtml.includes('보스전'));
+
+  // 섹션 수동 삭제
+  const afterManualRemove = removeSection(sections, scenes, blocks, sec1Res.added.id);
+  assert.equal(afterManualRemove.length, 1);
+  assert.equal(afterManualRemove[0].id, sec2Res.added.id);
 });

@@ -18,6 +18,7 @@ import {
   ensureSystemCharacter,
   systemCharacter,
 } from './systemCharacter.ts';
+import { normalizeSections } from './scenes.ts';
 
 export type ImportedLogItem = {
   id: string;
@@ -484,6 +485,10 @@ export const mergeImportedLogs = (
     ? baseProject.title
     : items[0].project.title || stripExtension(items[0].name) || baseProject.title;
 
+  const normalizedSections = baseIsMeaningful
+    ? normalizeSections(baseProject.sections, sortedScenes, combinedBlocks)
+    : [];
+
   return {
     project: normalizeProjectImagePool(
       ensureSystemCharacter({
@@ -494,6 +499,7 @@ export const mergeImportedLogs = (
         characters: nextCharacters,
         blocks: combinedBlocks,
         scenes: sortedScenes,
+        ...(normalizedSections.length > 0 ? { sections: normalizedSections } : {}),
       }),
     ),
     addedBlockCount,

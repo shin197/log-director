@@ -1,6 +1,6 @@
 import { systemCharacter } from './systemCharacter.ts';
 import { migrateCharacters } from './characters.ts';
-import { normalizeScenes } from './scenes.ts';
+import { normalizeScenes, normalizeSections } from './scenes.ts';
 import {
   isSafeImageUrl,
   parseHtmlLog,
@@ -67,6 +67,12 @@ export type Scene = {
   name: string;
   messageId: string;
 };
+export type Section = {
+  id: string;
+  name: string;
+  startMessageId: string;
+  endMessageId: string;
+};
 export type OriginalFile = {
   name: string;
   raw: string;
@@ -90,6 +96,7 @@ export type Project = {
   blocks: Block[];
   characters?: Character[];
   scenes?: Scene[];
+  sections?: Section[];
   styles?: ProjectStyles;
   display?: DisplaySettings;
   quickSlots?: Record<string, QuickCharacterSlot>;
@@ -163,6 +170,11 @@ export function validateLogStudioProject(d: any): Project {
   });
   if (Array.isArray(d.scenes)) {
     migrated.scenes = normalizeScenes(d.scenes, migrated.blocks);
+  }
+  if (Array.isArray(d.sections)) {
+    migrated.sections = normalizeSections(d.sections, migrated.scenes, migrated.blocks);
+  } else {
+    delete migrated.sections;
   }
   if (d.styles && typeof d.styles === 'object') {
     migrated.styles = normalizeProjectStyles(d.styles);
