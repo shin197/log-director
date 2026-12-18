@@ -1,3 +1,5 @@
+import { RichEditor,type RichHandle } from './RichEditor';
+import {inlineHtml} from './inline';
 import { FacePicker } from './FacePicker';
 import { ImageUrlInput } from './ImageUrlInput';
 import { SpeakerPicker } from './SpeakerPicker';
@@ -202,7 +204,7 @@ export function MessageBlock({
     return () => window.removeEventListener('mousedown', handleOutside);
   }, [styleMenuOpen]);
 
-  const bodyRef = useRef<HTMLTextAreaElement>(null);
+  const bodyRef = useRef<RichHandle>(null);
   const preparedDraft = () => {
     const cleanStyleIds = (draft.styleIds ?? []).filter(Boolean);
     const draftNodeType = getNodeType(draft);
@@ -222,8 +224,7 @@ export function MessageBlock({
   const splitDraft = (options: boolean) => {
     const body = bodyRef.current;
     if (!body) return;
-    const cursor = body.selectionDirection === 'backward' ? body.selectionStart : body.selectionEnd;
-    onSplit({ ...preparedDraft(), text: body.value }, cursor, options);
+    onSplit(preparedDraft(),body.cursor(),options);
   };
 
   const finish = () => {
@@ -575,7 +576,7 @@ export function MessageBlock({
         if (e.detail === 1) toggle({ ctrlKey: e.ctrlKey, shiftKey: e.shiftKey });
       }}
       onDoubleClick={(e) => {
-        if ((e.target as HTMLElement).closest('button')) return;
+        if ((e.target as HTMLElement).closest('button,.rich-editor')) return;
         if (isBulk) {
           finish();
           return;
@@ -1001,36 +1002,9 @@ export function MessageBlock({
                     autoWrapQuotes={display.autoWrapQuotes ?? true}
                   />
                 ) : (
-                  <textarea
-                    autoFocus
-                    ref={bodyRef}
-                    aria-label="메시지 본문"
-                    placeholder="메시지 본문…"
-                    rows={Math.max(1, Math.min(18, draft.text.split('\n').length))}
-                    value={draft.text}
-                    onChange={(e) => setDraft({ ...draft, text: e.target.value })}
-                    onKeyDown={(e) => {
-                      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.code === 'KeyD' || e.key.toLowerCase() === 'd')) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        if (!e.repeat && !e.nativeEvent.isComposing) splitDraft(e.shiftKey);
-                        return;
-                      }
-                      if (
-                        handleWrapKeyDown(
-                          e,
-                          draft.text,
-                          (text) => setDraft({ ...draft, text }),
-                          display.autoWrapQuotes ?? true,
-                        )
-                      )
-                        return;
-                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                        e.preventDefault();
-                        finish();
-                      }
-                    }}
-                  />
+                  <RichEditor ref={bodyRef} autoFocus label="메시지 본문" placeholder="메시지 본문…"
+                    value={draft} onChange={body=>setDraft(prev=>({...prev,...body}))}
+                    wrap={display.autoWrapQuotes} submit={finish} split={splitDraft}/>
                 )}
 
                 {showDiceEditor && (
@@ -1531,7 +1505,7 @@ export function MessageBlock({
               {timeText && <time>{timeText}</time>}
             </div>
             <div className="message-text" style={resolvedVisualStyle?.textStyle}>
-              {b.text ||
+              {b.inlineFormats?.length ? <span dangerouslySetInnerHTML={{__html:inlineHtml(b)}}/> : b.text ||
                 (!b.diceResult ? (
                   <span className="empty-placeholder">빈 메시지 · 더블클릭하여 작성</span>
                 ) : (

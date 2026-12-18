@@ -107,6 +107,8 @@ const CONTEXT_CONTENT: Record<
             key: '개별 스타일 지정',
             desc: '메시지 하단 스타일 드롭다운/칩으로 개별 스타일 카드 추가 및 해제',
           },
+          { key: '본문 텍스트 선택', desc: '플로팅 서식 도구 · 루비 · 글자색 · 형광펜 · 반복 효과' },
+          { key: 'Ctrl+B / I / U / Shift+X', desc: '굵게 / 이탤릭 / 밑줄 / 취소선' },
           { key: 'Alt+D / Alt+Shift+D', desc: '본문 커서에서 분할 / 분할 옵션' },
           { key: 'Enter / 더블클릭 / 저장', desc: '편집 내용 저장 (Shift+Enter 줄바꿈)' },
           { key: 'Esc', desc: '저장하지 않고 편집 종료' },

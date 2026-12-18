@@ -1,3 +1,4 @@
+import { sliceBody, shiftFormats } from './inline.ts';
 import type { Block } from './core.ts';
 import { isSpecialNode } from './nodes.ts';
 import type { MergeSeparatorMode, SplitMode } from './presentation.ts';
@@ -56,9 +57,13 @@ export function splitBlock(block: Block, mode: SplitMode | number): Block[] {
       .filter((part) => part.trim());
   }
   if (parts.length < 2) return [block];
+  let offset = 0;
   return parts.map((part, index) => {
-    if (!index) return { ...block, text: part };
-    const next = { ...block, id: crypto.randomUUID(), text: part, diceResult: '' };
+    const start = text.indexOf(part, offset);
+    offset = start + part.length;
+    const body = sliceBody(block, start, part);
+    if (!index) return { ...block, ...body };
+    const next = { ...block, id: crypto.randomUUID(), ...body, diceResult: '' };
     delete next.sourceIndex;
     delete next.sourceFileIndex;
     return next;
@@ -106,6 +111,14 @@ export function mergeConsecutive(
     if (same && targetIdx >= 0) {
       result[targetIdx] = {
         ...previous,
+        ...(previous.inlineFormats || block.inlineFormats
+          ? {
+              inlineFormats: [
+                ...(previous.inlineFormats ?? []),
+                ...shiftFormats(block, previous.text.length + separator.length),
+              ],
+            }
+          : {}),
         text: previous.text + separator + block.text,
         diceResult: [previous.diceResult, block.diceResult].filter(Boolean).join('\n'),
       };

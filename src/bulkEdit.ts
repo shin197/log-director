@@ -1,3 +1,4 @@
+import { transformBody } from './inline.ts';
 import type { Block, Character, Project } from './core.ts';
 import { inheritCharacter } from './characters.ts';
 import { SYSTEM_CHARACTER_ID } from './systemCharacter.ts';
@@ -200,7 +201,7 @@ export function applyBulkPatch(block: Block, bulk: BulkEditState): Block {
   }
 
   if (bulk.textPrefix || bulk.textSuffix || bulk.replaceFind) {
-    next = { ...next, text: applyBulkTextTransform(next.text, bulk) };
+    next = { ...next, ...transformBody(next,bulk.replaceFind,bulk.replaceTo,bulk.textPrefix,bulk.textSuffix) };
   }
 
   if (bulk.styleOps && Object.keys(bulk.styleOps).length > 0) {

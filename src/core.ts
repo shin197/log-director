@@ -1,3 +1,4 @@
+import { transformBody, validFormats, type Format } from './inline.ts';
 import { systemCharacter } from './systemCharacter.ts';
 import { migrateCharacters } from './characters.ts';
 import { normalizeScenes, normalizeSections } from './scenes.ts';
@@ -46,6 +47,7 @@ export type NodeData = {
   spacerUnit?: SpacerUnit;
 };
 export type Block = {
+  inlineFormats?: Format[];
   characterId?: string | null;
   id: string;
   sourceIndex?: number;
@@ -144,6 +146,7 @@ export function validateLogStudioProject(d: any): Project {
     throw Error('프로젝트 구조를 확인해주세요.');
   const migrated = migrateCharacters({ ...d, format: PROJECT_FORMAT });
   migrated.blocks = migrated.blocks.map((b) => {
+    if (b.inlineFormats !== undefined) b = {...b, inlineFormats: validFormats(b)};
     const rawType = (b as { nodeType?: string }).nodeType;
     const nodeType = getNodeType(b);
     if (nodeType === 'message') {
@@ -354,6 +357,7 @@ export function parse(raw: string, name: string): Project {
       sourceIndex: i,
       ...(m.type === 'system' ? {} : { speaker: m.speaker ?? '' }),
       text: m.text,
+      ...(Array.isArray(m.inlineFormats) ? {inlineFormats:validFormats(m)} : {}),
       diceResult: m.diceResult ?? '',
       color: typeof m.color === 'string' ? m.color : '',
       iconUrl,
@@ -383,7 +387,7 @@ export function replaceBlocks(
   return {
     ...p,
     blocks: p.blocks.map((b) =>
-      ids.has(b.id) ? { ...b, text: b.text.split(find).join(to) } : b,
+      ids.has(b.id) ? { ...b, ...transformBody(b,find,to) } : b,
     ),
   };
 }

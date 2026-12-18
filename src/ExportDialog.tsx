@@ -59,6 +59,8 @@ export function ExportDialog({
   const [format, setFormat] = useState<ExportFormat>('html');
   const [query, setQuery] = useState('');
   const [showSystemChannel, setShowSystemChannel] = useState(true);
+  const [inlineMotion,setInlineMotion]=useState(true);
+  const [includeFormats,setIncludeFormats]=useState(false);
   const [encodeBase64, setEncodeBase64] = useState(false);
   const [includeSceneToc, setIncludeSceneToc] = useState(false);
   const [urlToBase64, setUrlToBase64] = useState<Record<string, string>>({});
@@ -158,6 +160,7 @@ export function ExportDialog({
     () =>
       exportLog(project, format, {
         query,
+        inlineMotion, includeFormats,
         showSystemChannel,
         encodeBase64,
         urlToBase64,
@@ -165,6 +168,7 @@ export function ExportDialog({
       }),
     [
       project,
+      inlineMotion, includeFormats,
       format,
       query,
       showSystemChannel,
@@ -254,6 +258,8 @@ export function ExportDialog({
             </label>
           ))}
           <div className="export-extra-options">
+            {format==='html' && <label className="check-field"><input type="checkbox" checked={inlineMotion} onChange={e=>setInlineMotion(e.target.checked)}/>글자 애니메이션 (CSS)</label>}
+            {format==='json' && <label className="check-field"><input type="checkbox" checked={includeFormats} onChange={e=>setIncludeFormats(e.target.checked)}/>인라인 서식 정보 포함</label>}
             <label className="check-field">
               <input
                 type="checkbox"

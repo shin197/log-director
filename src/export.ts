@@ -1,3 +1,4 @@
+import { inlineCss, motionCss, inlineHtml, inlineMarkdown } from './inline.ts';
 import { defaultDisplay, displayTime } from './presentation.ts';
 import { isSafeImageUrl } from './importFormats.ts';
 import { hashDataUri, resolveImageUrl } from './imagePool.ts';
@@ -29,6 +30,8 @@ export type ExportOptions = {
   encodeBase64?: boolean;
   urlToBase64?: Record<string, string>;
   includeSceneToc?: boolean;
+  inlineMotion?: boolean;
+  includeFormats?: boolean;
 };
 
 const escape = (s: string) =>
@@ -177,6 +180,8 @@ export function exportLog(
         type: b.sourceType || 'normal',
         text: b.text,
       };
+      if (options?.includeFormats && b.inlineFormats?.length) m.inlineFormats=b.inlineFormats;
+      else delete m.inlineFormats;
       const isSys = m.type === 'system';
       const showCh = isSys
         ? settings.showChannel && showSystemChannel
@@ -304,7 +309,7 @@ export function exportLog(
               settings.showChannel && showSystemChannel && b.channel
                 ? `*[${md(b.channel)}]* `
                 : '';
-            const textLines = b.text ? b.text.split('\n').map(md) : [''];
+            const textLines = b.text ? inlineMarkdown(b,md).split('\n') : [''];
             const diceLines = b.diceResult
               ? b.diceResult
                 .split('\n')
@@ -326,7 +331,7 @@ export function exportLog(
               .map((d) => `\`${d}\``)
               .join('\n')
             : '';
-          const body = [b.text ? md(b.text) : '', dicePart].filter(Boolean).join('\n');
+          const body = [b.text ? inlineMarkdown(b,md) : '', dicePart].filter(Boolean).join('\n');
           return `**${md(b.speaker ?? '')}**${timePart}${chPart} :\n${body}`;
         })
         .join('\n\n') +
@@ -612,7 +617,7 @@ export function exportLog(
         const headerEl = sysCh
           ? `<div class="message-header"><span class="channel-name">[${escape(sysCh)}]</span></div>`
           : '';
-        const textEl = `<div class="message-text"${textAttr ? ` style="${escape(textAttr)}"` : ''}>${escape(b.text)}</div>`;
+        const textEl = `<div class="message-text"${textAttr ? ` style="${escape(textAttr)}"` : ''}>${inlineHtml(b,options?.inlineMotion)}</div>`;
         const diceEl = buildRollElement(b.diceResult, diceAttr);
         return wrapBlockHtml(
           b.id,
@@ -658,7 +663,7 @@ export function exportLog(
       const chEl = normCh ? `<span class="channel-name">[${escape(normCh)}]</span>` : '';
       const headerEl = `<div class="message-header"><span class="speaker" style="${speakerStyle}">${escape(b.speaker ?? '')}</span>${timeEl}${chEl}</div>`;
       const diceEl = buildRollElement(b.diceResult, diceAttr);
-      const contentEl = `<div class="message-content">${headerEl}<div class="message-text"${textAttr ? ` style="${escape(textAttr)}"` : ''}>${escape(b.text)}</div>${diceEl}</div>`;
+      const contentEl = `<div class="message-content">${headerEl}<div class="message-text"${textAttr ? ` style="${escape(textAttr)}"` : ''}>${inlineHtml(b,options?.inlineMotion)}</div>${diceEl}</div>`;
       const noAvatarClass = styled.avatarHidden ? ' no-avatar' : '';
       return wrapBlockHtml(
         b.id,
@@ -724,5 +729,5 @@ export function exportLog(
     ? `.log-node{display:block;grid-template-columns:none}.log-node-image{text-align:center}.node-image-figure{margin:0 auto;display:flex;flex-direction:column;align-items:center;gap:8px}.node-image-img{display:block;max-width:100%;height:auto;border-radius:8px}.node-image-caption{font-size:13px;color:${globalStyle.metaColor};text-align:center;white-space:pre-wrap;overflow-wrap:anywhere}.node-image-missing{padding:16px;border:1px dashed ${globalStyle.dividerColor};border-radius:8px;color:${globalStyle.metaColor};font-size:13px}.log-node-divider{display:flex;flex-direction:column;justify-content:center;border-bottom:0;padding:18px 0}.node-divider-inner{width:100%;display:flex;align-items:center;gap:12px}.node-divider-inner.style-none,.node-divider-inner.style-quote,.node-divider-inner.style-bracket{justify-content:center}.node-divider-inner.style-quote{align-items:flex-start;gap:6px}.node-divider-inner.style-quote .node-divider-label{padding-top:8px}.node-divider-quote-mark{font-family:Georgia,"Times New Roman",serif;font-size:38px;line-height:.85;user-select:none;flex-shrink:0}.node-divider-inner.style-bracket{align-items:stretch;gap:12px}.node-divider-inner.style-bracket .node-divider-label{padding:6px 0;align-self:center}.node-divider-bracket{width:9px;align-self:stretch;flex-shrink:0;box-sizing:border-box;border-top:2px solid currentColor;border-bottom:2px solid currentColor}.node-divider-bracket.is-left{border-left:2px solid currentColor}.node-divider-bracket.is-right{border-right:2px solid currentColor}.node-divider-ornament{font-size:13px;line-height:1;flex-shrink:0;user-select:none}.node-divider-line{flex:1;height:0;min-width:16px}.node-divider-label{font-size:13px;font-weight:600;color:${globalStyle.metaColor};white-space:pre-wrap;overflow-wrap:anywhere;text-align:center;max-width:100%;min-width:0;flex-shrink:1}`
     : '';
 
-  return `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${escape(p.title)}</title><style>:root{color-scheme:dark;color:${bodyColor};background:${pageBg}}*{box-sizing:border-box}body{min-width:280px;margin:0;background:${pageBg};color:${bodyColor};font-family:${bodyFont}}.message-list{${listGapCss}width:100%;max-width:${globalStyle.containerWidth}px;margin:0 auto;padding:0 24px 48px}${titleStyle}.message{display:grid;grid-template-columns:40px minmax(0,1fr);column-gap:12px;padding:16px 0;border-bottom:1px solid ${globalStyle.dividerColor}}.message.no-avatar{grid-template-columns:minmax(0,1fr);column-gap:0}.message.system{display:block;padding-left:${systemIndent}px;color:${systemColor}}.avatar,.avatar-spacer{width:40px;height:40px}.avatar{display:block;background-repeat:no-repeat;background-size:100% 100%}${avatarCss}.avatar.is-diamond{display:inline-flex;align-items:center;justify-content:center;background:transparent;overflow:visible}.avatar-frame.is-diamond{display:flex;align-items:center;justify-content:center;overflow:hidden;box-sizing:border-box;flex-shrink:0}.avatar-inner{display:block;background-repeat:no-repeat;background-size:cover;background-position:center;flex-shrink:0}.message-header{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px}.speaker{color:var(--speaker-color);font-size:14px;font-weight:bold}.timestamp,.edited,.channel-name{color:${globalStyle.metaColor};font-size:12px}.message-text,.roll-result{font-size:${globalStyle.messageDefaults.fontSize ?? 16}px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}.roll-result{display:block}${specialNodeCss}${sceneTocCss}</style></head><body><main class="message-list"><h1 class="log-title">${escape(p.title)}</h1>${sceneTocHtml}${messages}</main></body></html>`;
+  return `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${escape(p.title)}</title><style>:root{color-scheme:dark;color:${bodyColor};background:${pageBg}}*{box-sizing:border-box}body{min-width:280px;margin:0;background:${pageBg};color:${bodyColor};font-family:${bodyFont}}.message-list{${listGapCss}width:100%;max-width:${globalStyle.containerWidth}px;margin:0 auto;padding:0 24px 48px}${titleStyle}.message{display:grid;grid-template-columns:40px minmax(0,1fr);column-gap:12px;padding:16px 0;border-bottom:1px solid ${globalStyle.dividerColor}}.message.no-avatar{grid-template-columns:minmax(0,1fr);column-gap:0}.message.system{display:block;padding-left:${systemIndent}px;color:${systemColor}}.avatar,.avatar-spacer{width:40px;height:40px}.avatar{display:block;background-repeat:no-repeat;background-size:100% 100%}${avatarCss}.avatar.is-diamond{display:inline-flex;align-items:center;justify-content:center;background:transparent;overflow:visible}.avatar-frame.is-diamond{display:flex;align-items:center;justify-content:center;overflow:hidden;box-sizing:border-box;flex-shrink:0}.avatar-inner{display:block;background-repeat:no-repeat;background-size:cover;background-position:center;flex-shrink:0}.message-header{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px}.speaker{color:var(--speaker-color);font-size:14px;font-weight:bold}.timestamp,.edited,.channel-name{color:${globalStyle.metaColor};font-size:12px}.message-text,.roll-result{font-size:${globalStyle.messageDefaults.fontSize ?? 16}px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}.roll-result{display:block}${specialNodeCss}${sceneTocCss}${inlineCss}${options?.inlineMotion===false?'':motionCss}</style></head><body><main class="message-list"><h1 class="log-title">${escape(p.title)}</h1>${sceneTocHtml}${messages}</main></body></html>`;
 }

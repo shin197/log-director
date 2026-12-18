@@ -1,3 +1,5 @@
+import {RichEditor,type RichHandle} from './RichEditor';
+import type {Body} from './inline';
 import { useEffect, useRef, useState } from 'react';
 import type {
   Block,
@@ -62,7 +64,7 @@ export function Composer({
     [icon, setIcon] = useState(''),
     [color, setColor] = useState(''),
     [channel, setChannel] = useState('메인'),
-    [text, setText] = useState(''),
+    [body,setBody] = useState<Body>({text:''}),
     [open, setOpen] = useState(false),
     [index, setIndex] = useState(0),
     [collapsed, setCollapsed] = useState(false),
@@ -81,7 +83,8 @@ export function Composer({
     text: '',
   });
 
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const {text}=body;
+  const textareaRef = useRef<RichHandle>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
   const imageNodeUrlRef = useRef<HTMLInputElement>(null);
   const dividerLabelRef = useRef<HTMLTextAreaElement>(null);
@@ -140,7 +143,7 @@ export function Composer({
       sourceType: 'normal',
       characterId: null,
       iconUrl: icon,
-      text,
+      ...body,
       diceResult: '',
       timestamp: '',
       channel,
@@ -153,7 +156,7 @@ export function Composer({
     }
     send(b);
     if (c && !character) pick(c);
-    setText('');
+    setBody({text:''});
   }
 
   function submitImageNode() {
@@ -394,31 +397,9 @@ export function Composer({
                 />
               )}
               <div className="composer-bottom">
-                <textarea
-                  ref={textareaRef}
-                  aria-label="전송 내용"
-                  disabled={disabled}
-                  placeholder={
-                    disabled
-                      ? '편집 또는 오려붙이기 완료 후 메시지를 작성할 수 있습니다.'
-                      : '메시지 작성 (Enter 전송 · Shift+Enter 줄바꿈)'
-                  }
-                  rows={Math.max(2, Math.min(5, text.split('\n').length))}
-                  value={text}
-                  onChange={(e) => setText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (handleWrapKeyDown(e, text, setText, autoWrapQuotes)) return;
-                    if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
-                      e.preventDefault();
-                      e.currentTarget.blur();
-                      return;
-                    }
-                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                      e.preventDefault();
-                      submit();
-                    }
-                  }}
-                />
+                <RichEditor ref={textareaRef} label="전송 내용" disabled={disabled}
+                  placeholder={disabled?'편집 또는 오려붙이기 완료 후 메시지를 작성할 수 있습니다.':'메시지 작성 (Enter 전송 · Shift+Enter 줄바꿈)'}
+                  value={body} onChange={setBody} submit={submit} wrap={autoWrapQuotes}/>
                 <button
                   type="button"
                   className="primary composer-send-btn"

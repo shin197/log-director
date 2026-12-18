@@ -32,6 +32,12 @@ Character는 `{id,name,iconUrl,color,faces:[{name,iconUrl}]}`입니다. 색상�
 
 메시지는 캐릭터 ID와 함께 표시 이름·색상·이미지 값을 저장합니다. 캐릭터 이름·색상 변경은 ID가 일치하는 블록에 동기화합니다. 메시지 이미지는 개별 표정을 유지합니다. 캐릭터 기본 표정 변경은 기존 모든 메시지의 표정을 교체하지 않습니다. 표정 URL 수정은 해당 캐릭터에서 이전 URL을 사용하는 메시지에 반영합니다.
 
+## 인라인 서식
+
+일반·시스템 메시지의 선택 필드 `inlineFormats`는 `{type, start, end, value?}` 배열입니다. `text`의 UTF-16 위치로 시작 포함, 끝 제외 범위를 기록합니다. 색상과 형광펜은 #RRGGBB, 루비는 읽는 글자를 value에 저장합니다. HTML 문자열은 저장하지 않습니다. 버전 1의 기존 파일에서 필드가 없으면 일반 텍스트로 처리합니다.
+
+`src/inline.ts`가 유효성 검증, 범위 이동, 치환, HTML·Markdown 변환을 담당합니다. `src/richDocument.ts`는 ProseMirror 문서와 저장 형식 사이를 변환합니다. 완성 로그 JSON의 서식 포함 옵션은 기본적으로 꺼져 있습니다.
+
 ## 시스템
 
 - 고정 ID: `builtin:system`.

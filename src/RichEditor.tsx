@@ -1,0 +1,527 @@
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { createPortal } from 'react-dom';
+import { EditorState, TextSelection } from 'prosemirror-state';
+import { EditorView } from 'prosemirror-view';
+import { history, undo, redo, closeHistory } from 'prosemirror-history';
+import { toggleMark } from 'prosemirror-commands';
+import {
+  autoClosePair,
+  deletePairOnBackspace,
+  getWrapPair,
+  shouldSkipCloseChar,
+} from './textEdit';
+import { labels, motions, type Body, type Kind } from './inline';
+import { schema, toDoc, fromDoc } from './richDocument';
+import 'prosemirror-view/style/prosemirror.css';
+import './richEditor.css';
+
+export type RichHandle = { focus: () => void; cursor: () => number };
+type Props = {
+  ref: Ref<RichHandle>;
+  value: Body;
+  onChange: (body: Body) => void;
+  label: string;
+  placeholder: string;
+  disabled?: boolean;
+  autoFocus?: boolean;
+  wrap?: boolean;
+  submit: () => void;
+  split?: (options: boolean) => void;
+};
+type Panel = 'ruby' | 'color' | 'highlight' | 'outline' | 'more';
+const palette = [
+  '#ec6565',
+  '#ffae57',
+  '#f5d560',
+  '#68d89a',
+  '#51cfd3',
+  '#78adff',
+  '#bf95ff',
+  '#f590c7',
+  '#ffffff',
+  '#242b36',
+];
+function stateFor(body: Body) {
+  return EditorState.create({ doc: toDoc(body), plugins: [history()] });
+}
+
+function handlePair(view: EditorView, key: string) {
+  const { from, to } = view.state.selection;
+  const text = view.state.doc.textContent;
+  const tr = view.state.tr;
+  if (from !== to) {
+    const pair = getWrapPair(key);
+    if (!pair) return false;
+    tr.insertText(pair[1], to, to).insertText(pair[0], from, from);
+    tr.setSelection(TextSelection.create(tr.doc, from + 1, to + 1));
+  } else if (key === 'Backspace' && deletePairOnBackspace(text, from)) {
+    tr.delete(from - 1, from + 1);
+  } else if (shouldSkipCloseChar(text, from, key)) {
+    tr.setSelection(TextSelection.create(tr.doc, from + 1));
+  } else {
+    if (!autoClosePair(text, from, key)) return false;
+    tr.insertText(getWrapPair(key)!.join(''));
+    tr.setSelection(TextSelection.create(tr.doc, from + 1));
+  }
+  view.dispatch(tr.scrollIntoView());
+  return true;
+}
+
+export function RichEditor(props: Props) {
+  const latest = useRef(props);
+  latest.current = props;
+  const host = useRef<HTMLDivElement>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
+  const editor = useRef<EditorView | null>(null);
+  const [anchor, setAnchor] = useState<{ x: number; top: number; bottom: number } | null>(
+    null,
+  );
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [reading, setReading] = useState('');
+  const emitted = useRef<Body>(props.value);
+  useImperativeHandle(
+    props.ref,
+    () => ({
+      focus: () => editor.current?.focus(),
+      cursor: () => editor.current?.state.selection.head ?? 0,
+    }),
+    [],
+  );
+
+  useLayoutEffect(() => {
+    let frame = 0,
+      drag = false;
+    function hide() {
+      setAnchor(null);
+      setPanel(null);
+    }
+    function refresh() {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (drag || view.composing) return;
+        const { selection } = view.state;
+        if (
+          selection.empty ||
+          latest.current.disabled ||
+          (!view.hasFocus() && !toolbar.current?.contains(document.activeElement))
+        )
+          return hide();
+        const a = view.coordsAtPos(selection.from),
+          b = view.coordsAtPos(selection.to);
+        const box = view.dom.getBoundingClientRect();
+        if (b.bottom < Math.max(0, box.top) || a.top > Math.min(innerHeight, box.bottom))
+          return hide();
+        setAnchor({
+          x: (a.left + b.right) / 2,
+          top: Math.max(a.top, box.top),
+          bottom: Math.min(b.bottom, box.bottom),
+        });
+      });
+    }
+    const view = new EditorView(host.current!, {
+      state: stateFor(latest.current.value),
+      attributes: {
+        role: 'textbox',
+        'aria-label': latest.current.label,
+        'aria-multiline': 'true',
+      },
+      editable: () => !latest.current.disabled,
+      dispatchTransaction(tr) {
+        const previous = view.state.selection;
+        const next = view.state.apply(tr);
+        view.updateState(next);
+        if (tr.docChanged) {
+          emitted.current = fromDoc(next.doc);
+          latest.current.onChange(emitted.current);
+        }
+        if (tr.selectionSet && !previous.eq(next.selection)) setPanel(null);
+        refresh();
+      },
+      handleDOMEvents: {
+        focus: () => {
+          refresh();
+          return false;
+        },
+        blur: () => {
+          refresh();
+          return false;
+        },
+        compositionstart: () => {
+          hide();
+          return false;
+        },
+        compositionend: () => {
+          refresh();
+          return false;
+        },
+        mousedown: () => {
+          drag = true;
+          hide();
+          return false;
+        },
+        drop: (_, e) => {
+          e.preventDefault();
+          return true;
+        },
+      },
+      handlePaste(v, e) {
+        const text = e.clipboardData?.getData('text/plain').replace(/\r\n?/g, '\n');
+        if (text) v.dispatch(v.state.tr.insertText(text).scrollIntoView());
+        return true;
+      },
+      clipboardTextSerializer: (s) => s.content.textBetween(0, s.content.size, '\n'),
+      handleKeyDown(v, e) {
+        if (e.isComposing || v.composing || e.keyCode === 229) return false;
+        const p = latest.current;
+        const mod = e.ctrlKey || e.metaKey;
+        if (e.key === 'Escape' && toolbar.current) {
+          hide();
+          e.stopPropagation();
+          return true;
+        }
+        if (e.altKey && !mod && e.code === 'KeyD' && p.split) {
+          e.stopPropagation();
+          if (!e.repeat) p.split(e.shiftKey);
+          return true;
+        }
+        if (mod && !e.altKey) {
+          const type = (
+            {
+              KeyB: 'bold',
+              KeyI: 'italic',
+              KeyU: 'underline',
+              KeyX: e.shiftKey ? 'strike' : '',
+            } as Record<string, string>
+          )[e.code];
+          if (type) {
+            toggleMark(schema.marks[type], null, {
+              removeWhenPresent: false,
+              includeWhitespace: true,
+            })(v.state, v.dispatch);
+            return true;
+          }
+          if (e.code === 'KeyZ' || e.code === 'KeyY') {
+            (e.shiftKey || e.code === 'KeyY' ? redo : undo)(v.state, v.dispatch);
+            return true;
+          }
+          if (e.code === 'Backslash') {
+            const { from, to } = v.state.selection;
+            v.dispatch(v.state.tr.removeMark(from, to).setStoredMarks([]));
+            return true;
+          }
+          if (e.code === 'KeyA') {
+            v.dispatch(
+              v.state.tr.setSelection(
+                TextSelection.create(v.state.doc, 0, v.state.doc.content.size),
+              ),
+            );
+            return true;
+          }
+        }
+        if (e.key === 'Enter') {
+          if (e.shiftKey) v.dispatch(v.state.tr.insertText('\n').scrollIntoView());
+          else p.submit();
+          return true;
+        }
+        if (!mod && !e.altKey && e.key === 'Tab' && !p.split) {
+          v.dom.blur();
+          return true;
+        }
+        return !mod && !e.altKey && p.wrap !== false && handlePair(v, e.key);
+      },
+    });
+    editor.current = view;
+    if (latest.current.autoFocus) view.focus();
+    const up = () => {
+      if (drag) {
+        drag = false;
+        refresh();
+      }
+    };
+    const outside = (e: PointerEvent) => {
+      if (
+        !toolbar.current?.contains(e.target as Node) &&
+        !view.dom.contains(e.target as Node)
+      )
+        hide();
+    };
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('mouseup', up);
+    window.addEventListener('scroll', refresh, true);
+    window.addEventListener('resize', refresh);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('mouseup', up);
+      window.removeEventListener('scroll', refresh, true);
+      window.removeEventListener('resize', refresh);
+      cancelAnimationFrame(frame);
+      editor.current = null;
+      view.destroy();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const v = editor.current!;
+    if (
+      props.value.text !== emitted.current.text ||
+      props.value.inlineFormats !== emitted.current.inlineFormats
+    ) {
+      v.updateState(stateFor(props.value));
+      emitted.current = props.value;
+      setAnchor(null);
+      setPanel(null);
+    }
+  }, [props.value.text, props.value.inlineFormats]);
+  useLayoutEffect(() => {
+    editor.current?.setProps({ editable: () => !props.disabled });
+    if (props.disabled) {
+      setAnchor(null);
+      setPanel(null);
+    }
+  }, [props.disabled]);
+  useLayoutEffect(() => {
+    const el = toolbar.current;
+    if (!anchor || !el) return;
+    el.style.left =
+      Math.max(
+        6,
+        Math.min(innerWidth - el.offsetWidth - 6, anchor.x - el.offsetWidth / 2),
+      ) + 'px';
+    const above = anchor.top - el.offsetHeight - 9;
+    el.style.top =
+      Math.max(
+        6,
+        above >= 6
+          ? above
+          : Math.min(innerHeight - el.offsetHeight - 6, anchor.bottom + 9),
+      ) + 'px';
+  }, [anchor, panel]);
+
+  const view = editor.current;
+  function apply(type: Kind | 'clear', value?: string) {
+    if (!view) return;
+    const { state } = view;
+    const { from, to } = state.selection;
+    const tr = closeHistory(state.tr);
+    if (type === 'clear') tr.removeMark(from, to);
+    else if (type === 'ruby' || type === 'color' || type === 'highlight' || type === 'outline') {
+      const mark = schema.marks[type];
+      if (type === 'ruby') {
+        for (const f of fromDoc(state.doc).inlineFormats ?? []) {
+          if (f.type === 'ruby' && from < f.end && to > f.start)
+            tr.removeMark(f.start, f.end, mark);
+        }
+      } else tr.removeMark(from, to, mark);
+      if (value) tr.addMark(from, to, mark.create({ value }));
+    } else if (type === 'emphasis') {
+      // Remove the whole overlapping reading even when only part of its base is selected.
+      for (const f of fromDoc(state.doc).inlineFormats ?? []) {
+        if (f.type === 'ruby' && from < f.end && to > f.start)
+          tr.removeMark(f.start, f.end, schema.marks.ruby);
+      }
+      let all = true;
+      state.doc.nodesBetween(from, to, node => {
+        if (!schema.marks.emphasis.isInSet(node.marks)) all = false;
+      });
+      if (all) tr.removeMark(from, to, schema.marks.emphasis);
+      else tr.addMark(from, to, schema.marks.emphasis.create());
+    } else {
+      toggleMark(schema.marks[type], null, {
+        removeWhenPresent: false,
+        includeWhitespace: true,
+      })(state, (t) => view.dispatch(closeHistory(t)));
+      if (panel !== 'more') setPanel(null);
+      view.focus();
+      return;
+    }
+    view.dispatch(tr);
+    if (panel !== 'more') setPanel(null);
+    view.focus();
+  }
+  function tools(v: EditorView) {
+    const { from, to } = v.state.selection;
+    function selected(type: Kind): boolean | 'mixed' {
+      let any = false,
+        all = true;
+      v.state.doc.nodesBetween(from, to, (node) => {
+        if (schema.marks[type].isInSet(node.marks)) any = true;
+        else all = false;
+      });
+      return any && !all ? 'mixed' : any;
+    }
+    function btn(type: Kind, title: React.ReactNode, action = () => apply(type)) {
+      return (
+        <button
+          key={type}
+          type="button"
+          title={labels[type]}
+          aria-label={labels[type]}
+          aria-pressed={selected(type)}
+          className={'tool-' + type}
+          onClick={action}
+        >
+          {title}
+        </button>
+      );
+    }
+    const sizeLabel = selected('large') === true ? '크게' : selected('small') === true ? '작게' : '기본';
+    const multiline = /[\r\n]/.test(v.state.doc.textBetween(from, to));
+    return createPortal(
+      <div
+        ref={toolbar}
+        className="inline-tools"
+        role="toolbar"
+        aria-label="글자 서식"
+        onMouseDown={(e) => {
+          if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
+        }}
+        onDoubleClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            setPanel(null);
+            setAnchor(null);
+            v.focus();
+          }
+        }}
+      >
+        <div className="inline-row">
+          <button type="button" aria-label={'글자 크기 · ' + sizeLabel} title={'글자 크기 · ' + sizeLabel + ' (크게 → 작게 → 기본)'}
+            onClick={() => apply(selected('large') === true || selected('small') === true ? 'small' : 'large')}>
+            <span aria-hidden="true">{sizeLabel === '크게' ? 'A⁺' : sizeLabel === '작게' ? 'A⁻' : 'A↕'}</span>
+          </button>
+          {btn('bold', 'B')}
+          {btn('italic', 'I')}
+          {btn('underline', 'U')}
+          {btn('strike', 'S')}
+          <i />
+          {btn('color', 'A', () => setPanel(panel === 'color' ? null : 'color'))}
+          {btn(
+            'highlight',
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="m3 10 8-8 9 9-8 8a2 2 0 0 1-3 0l-6-6a2 2 0 0 1 0-3ZM6 2l6 6"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
+              <path
+                d="M4 12h13l-6.5 6.5zM20 13s-2.5 3-2.5 4.6a2.5 2.5 0 0 0 5 0C22.5 16 20 13 20 13Z"
+                fill="#f5d560"
+              />
+            </svg>,
+            () => setPanel(panel === 'highlight' ? null : 'highlight'),
+          )}
+          {btn('outline', <span aria-hidden="true" className="outline-icon">A</span>, () => setPanel(panel === 'outline' ? null : 'outline'))}
+          <i />
+          {btn('ruby', '루비', () => {
+            const current = fromDoc(v.state.doc).inlineFormats?.find(
+              (f) => f.type === 'ruby' && f.start < to && f.end > from,
+            );
+            setReading(current?.value ?? '');
+            setPanel(panel === 'ruby' ? null : 'ruby');
+          })}
+          <button
+            type="button"
+            title="더보기 · 크기와 글자 효과"
+            aria-label="더보기"
+            aria-expanded={panel === 'more'}
+            onClick={() => setPanel(panel === 'more' ? null : 'more')}
+          >
+            •••
+          </button>
+          <i />
+          <button
+            type="button"
+            title="서식 제거"
+            aria-label="서식 제거"
+            onClick={() => apply('clear')}
+          >
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"><path d="m3 14 11-11 7 7-11 11H9zM8 9l7 7M10 21h11" /></svg>
+          </button>
+        </div>
+        {panel === 'more' && (
+          <div className="inline-more" role="group" aria-label="크기와 글자 효과">
+            <div className="inline-row">
+              {btn('emphasis', '방점')}
+              {[...motions, 'glow' as const].map((k) => btn(k, labels[k]))}
+            </div>
+          </div>
+        )}
+        {(panel === 'color' || panel === 'highlight' || panel === 'outline') && (
+          <div className="inline-row">
+            {palette.map((c) => (
+              <button
+                key={c}
+                type="button"
+                title={c}
+                aria-label={c}
+                className="swatch"
+                style={{ background: c }}
+                onClick={() => apply(panel, c)}
+              />
+            ))}
+            <button type="button" onClick={() => apply(panel)}>
+              해제
+            </button>
+          </div>
+        )}
+        {panel === 'ruby' && (
+          <div className="inline-row">
+            {multiline ? (
+              <small>한 줄 안에서 선택해 주세요.</small>
+            ) : (
+              <>
+                <input
+                  autoFocus
+                  aria-label="루비 읽는 글자"
+                  placeholder="읽는 글자"
+                  value={reading}
+                  onChange={(e) => setReading(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      if (reading.trim()) apply('ruby', reading.trim());
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={!reading.trim()}
+                  onClick={() => apply('ruby', reading.trim())}
+                >
+                  적용
+                </button>
+              </>
+            )}
+            <button type="button" onClick={() => apply('ruby')}>
+              해제
+            </button>
+          </div>
+        )}
+      </div>,
+      document.body,
+    );
+  }
+  return (
+    <>
+      <div
+        ref={host}
+        className="rich-editor"
+        data-placeholder={props.placeholder}
+        data-empty={!props.value.text}
+        aria-disabled={!!props.disabled}
+      />
+      {anchor && view && tools(view)}
+    </>
+  );
+}

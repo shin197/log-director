@@ -3727,3 +3727,168 @@ test('이미지 확대 보기(Q 홀드): 키 판별, 입력창 차단, 커서 �
   assert.ok((largeFit.width ?? 0) <= 760);
   assert.ok((largeFit.height ?? 0) <= 592);
 });
+
+import { inlineHtml, transformBody, validFormats, type Body } from './inline.ts';
+import { fromDoc, toDoc } from './richDocument.ts';
+
+test('루비와 겹친 기존 방점은 양끝만 남고 새 반복 효과는 정적 출력에서 해제된다', () => {
+  const body: Body = {text:'가나다라', inlineFormats:[
+    {type:'emphasis',start:0,end:4}, {type:'ruby',start:1,end:3,value:'읽기'}
+  ]};
+  assert.deepEqual(validFormats(body).map(f=>[f.type,f.start,f.end]), [
+    ['emphasis',0,1],['ruby',1,3],['emphasis',3,4]
+  ]);
+  for (const type of ['breath','echo','pulse','hesitate','press','offset'] as const) {
+    const effect: Body = {text:'안녕',inlineFormats:[{type,start:0,end:2}]};
+    assert.deepEqual(fromDoc(toDoc(effect)),effect);
+    assert.ok(inlineHtml(effect).includes('ld-'+type));
+    assert.equal(inlineHtml(effect,false),'안녕');
+  }
+});
+
+test('서식 문서와 UTF-16 범위 왕복, 중첩된 루비와 이모지 보존', () => {
+  const body: Body = {
+    text: '비밀🌙\n꿈',
+    inlineFormats: [
+      { type: 'ruby', start: 0, end: 2, value: '시크릿' },
+      { type: 'bold', start: 0, end: 4 },
+      { type: 'italic', start: 1, end: 6 },
+      { type: 'color', start: 2, end: 4, value: '#dd00aa' },
+    ],
+  };
+  assert.deepEqual(fromDoc(toDoc(body)), body);
+  assert.equal(inlineHtml(body).match(/<rt>/g)?.length, 1);
+  assert.ok(inlineHtml(body).includes('<rt>시크릿</rt>'));
+  assert.equal(fromDoc(toDoc({ text: '' })).text, '');
+});
+
+test('반복 치환, 부분 겹침, 삭제, 앞뒤 추가에서 서식 범위 이동', () => {
+  const body: Body = {
+    text: 'aa aa aa',
+    inlineFormats: [
+      { type: 'bold', start: 3, end: 5 },
+      { type: 'italic', start: 1, end: 7 },
+      { type: 'ruby', start: 0, end: 1, value: 'A' },
+    ],
+  };
+  const changed = transformBody(body, 'aa', '나무들', '[', ']');
+  assert.equal(changed.text, '[나무들 나무들 나무들]');
+  assert.deepEqual(changed.inlineFormats, [
+    { type: 'bold', start: 5, end: 8 },
+    { type: 'italic', start: 4, end: 9 },
+  ]);
+  assert.deepEqual(transformBody(body, 'aa', '').inlineFormats, [
+    { type: 'italic', start: 0, end: 2 },
+  ]);
+});
+
+test('병합 구분자와 공백을 반영해 분할하며 루비 중간 절단 시 주석만 제외', () => {
+  const a = {
+    id: 'a',
+    text: '가',
+    diceResult: '',
+    inlineFormats: [{ type: 'italic' as const, start: 0, end: 1 }],
+  };
+  const b = {
+    id: 'b',
+    text: '비밀',
+    diceResult: '',
+    inlineFormats: [
+      { type: 'ruby' as const, start: 0, end: 2, value: '읽기' },
+      { type: 'bold' as const, start: 0, end: 2 },
+    ],
+  };
+  const [both] = mergeConsecutive([a, b], undefined, '\n\n');
+  assert.equal(both.inlineFormats?.[1].start, 3);
+  assert.deepEqual(splitBlock(both, 'doubleNewline')[1].inlineFormats, b.inlineFormats);
+  for (const part of splitBlock(b, 1))
+    assert.deepEqual(part.inlineFormats, [{ type: 'bold', start: 0, end: 1 }]);
+  const quoted = {
+    ...a,
+    text: '"가"  "가"',
+    inlineFormats: [{ type: 'glow' as const, start: 6, end: 7 }],
+  };
+  assert.equal(splitBlock(quoted, 'quote')[1].inlineFormats?.[0].start, 1);
+});
+
+test('일괄 편집과 치환, 프로젝트 저장 및 네 출력 형식의 서식 정책', () => {
+  const raw = JSON.stringify({ messages: [{ type: 'system', text: '비밀' }] });
+  const project = parse(raw, 'demo.json');
+  const b = project.blocks[0];
+  b.inlineFormats = [
+    { type: 'bold', start: 0, end: 2 },
+    { type: 'glitch', start: 0, end: 2 },
+  ];
+  const ids = new Set([b.id]);
+  const replaced = replaceBlocks(project, ids, '비밀', '알림문');
+  assert.equal(replaced.blocks[0].inlineFormats?.[0].end, 3);
+  const bulk = createBulkEditState(b.id, ids, b);
+  const next = applyBulkEditToProject(project, {
+    ...bulk,
+    textPrefix: '(',
+    textSuffix: ')',
+    replaceFind: '비밀',
+    replaceTo: '알림문',
+  });
+  assert.equal(next.blocks[0].text, '(알림문)');
+  assert.deepEqual(next.blocks[0].inlineFormats?.[0], { type: 'bold', start: 1, end: 4 });
+  const reopened = parse(JSON.stringify(next), 'x.project.json');
+  assert.deepEqual(reopened.blocks[0].inlineFormats, next.blocks[0].inlineFormats);
+  assert.equal(reopened.original[0].raw, raw);
+  const html = exportLog(reopened, 'html');
+  assert.match(html, /class="ld-glitch"/);
+  assert.doesNotMatch(html, /<script/i);
+  assert.doesNotMatch(exportLog(reopened, 'html', { inlineMotion: false }), /ld-glitch/);
+  assert.match(exportLog(reopened, 'txt'), /\(알림문\)/);
+  assert.match(exportLog(reopened, 'md'), /\*\*알림문\*\*/);
+  assert.ok(!('inlineFormats' in JSON.parse(exportLog(reopened, 'json')).messages[0]));
+  const json = exportLog(reopened, 'json', { includeFormats: true });
+  assert.deepEqual(
+    parse(json, 'demo.json').blocks[0].inlineFormats,
+    next.blocks[0].inlineFormats,
+  );
+  assert.ok(!('speaker' in JSON.parse(json).messages[0]));
+});
+
+test('손상된 범위 및 잘못된 색상 제거, 본문과 루비 HTML 이스케이프', () => {
+  const body: Body = {
+    text: '<img>',
+    inlineFormats: [
+      { type: 'color', start: 0, end: 2, value: 'red;display:none' },
+      { type: 'bold', start: -1, end: 4 },
+      { type: 'italic', start: 1, end: 30 },
+      { type: 'ruby', start: 0, end: 5, value: '</rt><script>' },
+    ],
+  };
+  assert.equal(validFormats(body).length, 1);
+  assert.doesNotMatch(inlineHtml(body), /<img|<script|display:none/);
+  assert.match(inlineHtml(body), /&lt;img&gt;/);
+});
+
+test('물결은 결합 이모지를 한 글자로 출력하고 애니메이션 해제 시 원문만 유지한다', () => {
+  const text = '🌙👨‍👩‍👧‍👦별';
+  const body: Body = {
+    text,
+    inlineFormats: [{ type: 'wave', start: 0, end: text.length }],
+  };
+  assert.equal(inlineHtml(body).match(/animation-delay/g)?.length, 3);
+  assert.equal(inlineHtml(body, false), text);
+});
+
+test('크기와 정적 서식은 프로젝트, 편집 문서, 애니메이션 없는 HTML에서 유지된다', () => {
+  const p = parse(JSON.stringify({ messages: [{ text: '한밤', type: 'system' }] }), 'x.json');
+  const types = ['large', 'emphasis', 'outline'] as const;
+  const formats = types.map((type) => ({ type, start: 0, end: 2 }));
+  p.blocks[0].inlineFormats = formats;
+  const project = parse(JSON.stringify(p), 'x.project.json');
+  assert.deepEqual(fromDoc(toDoc(project.blocks[0])).inlineFormats, formats);
+  const html = exportLog(project, 'html', { inlineMotion: false });
+  for (const type of types) assert.ok(html.includes(`class="ld-${type}"`));
+  assert.match(inlineHtml({text:'색',inlineFormats:[{type:'outline',start:0,end:1,value:'#fa1010'}]}), /--ld-outline:#fa1010/);
+  const shake: Body = {text:'쾅',inlineFormats:[{type:'shake',start:0,end:1}]};
+  assert.match(inlineHtml(shake), /ld-shake/);
+  assert.equal(inlineHtml(shake,false),'쾅');
+  const small = { type: 'small' as const, start: 0, end: 2 };
+  assert.deepEqual(validFormats({ text: '한밤', inlineFormats: [small, ...formats] }),
+    [small, ...formats.slice(1)]);
+});

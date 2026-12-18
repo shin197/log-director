@@ -1,3 +1,4 @@
+import {inlineCss, motionCss} from './inline';
 import {
   navigateMessages,
   moveSelectedMessages,
@@ -1453,6 +1454,7 @@ function App() {
 
   return (
     <ImagePoolContext.Provider value={p.images ?? EMPTY_IMAGE_POOL}>
+      <style>{inlineCss + motionCss}</style>
       <header className="app-header">
         <div className="header-left">
           <span className="brand-mark">LOG DIRECTOR</span>
