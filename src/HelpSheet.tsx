@@ -109,6 +109,8 @@ const CONTEXT_CONTENT: Record<
             desc: '메시지 하단 스타일 드롭다운/칩으로 개별 스타일 카드 추가 및 해제',
           },
           { key: '본문 텍스트 선택', desc: '플로팅 서식 도구 · 루비 · 글자색 · 형광펜 · 반복 효과' },
+          { key: 'F4', desc: '마지막으로 적용한 서식 조합 반복' },
+          { key: 'Ctrl+Alt+C / V', desc: '선택한 글자의 서식 복사 / 붙여넣기' },
           { key: 'Ctrl+B / I / U / Shift+X', desc: '굵게 / 이탤릭 / 밑줄 / 취소선' },
           { key: 'Alt+D / Alt+Shift+D', desc: '본문 커서에서 분할 / 분할 옵션' },
           { key: 'Enter / 더블클릭 / 저장', desc: '편집 내용 저장 (Shift+Enter 줄바꿈)' },

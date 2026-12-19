@@ -11,7 +11,8 @@ import {
   shouldSkipCloseChar,
 } from './textEdit';
 import { labels, motions, staticTones, type Body, type Kind } from './inline';
-import { schema, toDoc, fromDoc } from './richDocument';
+import { schema, toDoc, fromDoc, selectionFormats, addSelectionFormats } from './richDocument';
+import type { Mark } from 'prosemirror-model';
 import 'prosemirror-view/style/prosemirror.css';
 import { ColorPalette } from './ColorPalette';
 import './richEditor.css';
@@ -30,7 +31,28 @@ type Props = {
   submit: () => void;
   split?: (options: boolean) => void;
 };
-type Panel = 'ruby' | 'color' | 'highlight' | 'outline' | 'more';
+type Panel = 'ruby' | 'repeatRuby' | 'color' | 'highlight' | 'outline' | 'more';
+// Shared across editor instances, never written to the project or system clipboard.
+let lastFormats: Mark[] = [];
+let copiedFormats: Mark[] = [];
+
+function capture(v: EditorView) {
+  const { doc, selection: { from, to } } = v.state;
+  return selectionFormats(doc, from, to);
+}
+
+function remember(v: EditorView, type: string) {
+  const formats = capture(v);
+  if (formats.some(mark => mark.type.name === type)) lastFormats = formats;
+}
+
+function toggleFormat(v: EditorView, type: string) {
+  toggleMark(schema.marks[type], null, {
+    removeWhenPresent: false,
+    includeWhitespace: true,
+  })(v.state, tr => v.dispatch(closeHistory(tr)));
+  remember(v, type);
+}
 function stateFor(body: Body) {
   return EditorState.create({ doc: toDoc(body), plugins: [history()] });
 }
@@ -68,6 +90,21 @@ export function RichEditor(props: Props) {
   );
   const [panel, setPanel] = useState<Panel | null>(null);
   const [reading, setReading] = useState('');
+  function reuse(v: EditorView, formats: Mark[], repeat: boolean) {
+    if (!formats.length || v.state.selection.empty || latest.current.disabled) return;
+    if (repeat && formats.some(m => m.type === schema.marks.ruby)) {
+      setReading('');
+      setPanel('repeatRuby');
+      return;
+    }
+    const tr = addSelectionFormats(v.state.tr, formats);
+    if (tr.docChanged) {
+      v.dispatch(closeHistory(tr));
+      if (!repeat) lastFormats = capture(v);
+    }
+    setPanel(null);
+    v.focus();
+  }
   const emitted = useRef<Body>(props.value);
   useImperativeHandle(
     props.ref,
@@ -164,6 +201,16 @@ export function RichEditor(props: Props) {
         if (e.isComposing || v.composing || e.keyCode === 229) return false;
         const p = latest.current;
         const mod = e.ctrlKey || e.metaKey;
+        const repeat = !mod && !e.altKey && !e.shiftKey && e.key === 'F4';
+        const transfer = mod && e.altKey && !e.shiftKey && (e.code === 'KeyC' || e.code === 'KeyV');
+        if ((repeat || transfer) && !p.disabled && !v.state.selection.empty) {
+          e.stopPropagation();
+          if (e.repeat) return true;
+          if (repeat) reuse(v, lastFormats, true);
+          else if (e.code === 'KeyC') copiedFormats = capture(v);
+          else reuse(v, copiedFormats, false);
+          return true;
+        }
         if (e.key === 'Escape' && toolbar.current) {
           hide();
           e.stopPropagation();
@@ -184,10 +231,7 @@ export function RichEditor(props: Props) {
             } as Record<string, string>
           )[e.code];
           if (type) {
-            toggleMark(schema.marks[type], null, {
-              removeWhenPresent: false,
-              includeWhitespace: true,
-            })(v.state, v.dispatch);
+            toggleFormat(v, type);
             return true;
           }
           if (e.code === 'KeyZ' || e.code === 'KeyY') {
@@ -289,7 +333,10 @@ export function RichEditor(props: Props) {
     const { state } = view;
     const { from, to } = state.selection;
     const tr = closeHistory(state.tr);
-    if (type === 'clear') tr.removeMark(from, to);
+    if (type === 'ruby' && panel === 'repeatRuby' && value) {
+      addSelectionFormats(tr, lastFormats.map(m =>
+        m.type === schema.marks.ruby ? m.type.create({ value }) : m));
+    } else if (type === 'clear') tr.removeMark(from, to);
     else if (type === 'ruby' || type === 'color' || type === 'highlight' || type === 'outline') {
       const mark = schema.marks[type];
       if (type === 'ruby') {
@@ -312,15 +359,13 @@ export function RichEditor(props: Props) {
       if (all) tr.removeMark(from, to, schema.marks.emphasis);
       else tr.addMark(from, to, schema.marks.emphasis.create());
     } else {
-      toggleMark(schema.marks[type], null, {
-        removeWhenPresent: false,
-        includeWhitespace: true,
-      })(state, (t) => view.dispatch(closeHistory(t)));
+      toggleFormat(view, type);
       if (panel !== 'more') setPanel(null);
       view.focus();
       return;
     }
     view.dispatch(tr);
+    if (type !== 'clear') remember(view, type);
     if (panel !== 'more') setPanel(null);
     view.focus();
   }
@@ -443,6 +488,20 @@ export function RichEditor(props: Props) {
           <i />
           <button
             type="button"
+            title={'마지막 서식 반복 (F4) · ' + (lastFormats.map(m =>
+              labels[m.type.name as Kind] + (m.attrs.value && m.type !== schema.marks.ruby ? ' ' + m.attrs.value : '')
+            ).join(' + ') || '기록 없음')}
+            aria-label="마지막 서식 반복"
+            aria-keyshortcuts="F4"
+            disabled={!lastFormats.length}
+            onClick={() => reuse(v, lastFormats, true)}
+          >
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="m16 2 4 4-4 4M20 6H8a5 5 0 0 0-5 5m5 11-4-4 4-4m-4 4h12a5 5 0 0 0 5-5" />
+            </svg>
+          </button>
+          <button
+            type="button"
             title="서식 제거"
             aria-label="서식 제거"
             onClick={() => apply('clear')}
@@ -466,7 +525,7 @@ export function RichEditor(props: Props) {
             resetLabel={labels[panel] + ' 해제'} onReset={() => apply(panel)}
             onApply={color => apply(panel, color)} />
         )}
-        {panel === 'ruby' && (
+        {(panel === 'ruby' || panel === 'repeatRuby') && (
           <div className="inline-row">
             {multiline ? (
               <small>한 줄 안에서 선택해 주세요.</small>
@@ -495,8 +554,11 @@ export function RichEditor(props: Props) {
                 </button>
               </>
             )}
-            <button type="button" onClick={() => apply('ruby')}>
-              해제
+            <button type="button" onClick={() => {
+              if (panel === 'ruby') apply('ruby');
+              else { setPanel(null); v.focus(); }
+            }}>
+              {panel === 'ruby' ? '해제' : '취소'}
             </button>
           </div>
         )}

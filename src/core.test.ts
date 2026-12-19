@@ -3854,7 +3854,46 @@ test('형광펜은 배경색 대비를 적용하며 명시적으로 선택한 �
   });
   assert.match(html, /background-color:#FFFFEE;color:#000000">성<span class="ld-color" style="color:#AA4455">공/);
 });
-import { fromDoc, toDoc } from './richDocument.ts';
+import { fromDoc, toDoc, selectionFormats, addSelectionFormats, schema } from './richDocument.ts';
+import { EditorState, TextSelection } from 'prosemirror-state';
+import { history, undo } from 'prosemirror-history';
+
+test('겹친 서식을 한 번에 반복하고 기존 밑줄을 보존하며 한 번에 되돌린다', () => {
+  const doc = toDoc({ text: '원문대상', inlineFormats: [
+    { type: 'bold', start: 0, end: 1 },
+    { type: 'shake', start: 0, end: 2 },
+    { type: 'color', start: 0, end: 2, value: '#FF3333' },
+    { type: 'underline', start: 2, end: 4 },
+    { type: 'wave', start: 2, end: 4 },
+  ] });
+  const marks = selectionFormats(doc, 0, 2);
+  assert.equal(marks.length, 3);
+  let state = EditorState.create({ doc, selection: TextSelection.create(doc, 2, 4), plugins: [history()] });
+  state = state.apply(addSelectionFormats(state.tr, marks));
+  const applied = selectionFormats(state.doc, 2, 4);
+  assert.deepEqual(applied.map(m => m.type.name).sort(), ['bold', 'color', 'shake', 'underline']);
+  assert.equal(schema.marks.color.isInSet(applied)?.attrs.value, '#FF3333');
+  assert.ok(addSelectionFormats(state.tr, marks).doc.eq(state.doc));
+  assert.ok(undo(state, tr => { state = state.apply(tr); }));
+  assert.ok(state.doc.eq(doc));
+});
+
+test('서식 복사에서 충돌하는 색과 모션은 제외하고 방점 적용 시 겹친 루비 전체를 제거한다', () => {
+  const doc = toDoc({ text: '가나다라', inlineFormats: [
+    { type: 'color', start: 0, end: 1, value: '#FF3333' },
+    { type: 'color', start: 1, end: 2, value: '#000000' },
+    { type: 'wave', start: 0, end: 1 },
+    { type: 'shake', start: 1, end: 2 },
+    { type: 'emphasis', start: 0, end: 2 },
+    { type: 'ruby', start: 2, end: 4, value: '읽기' },
+  ] });
+  const marks = selectionFormats(doc, 0, 2);
+  assert.deepEqual(marks.map(m => m.type.name), ['emphasis']);
+  const state = EditorState.create({ doc, selection: TextSelection.create(doc, 2, 3) });
+  const result = addSelectionFormats(state.tr, marks).doc;
+  assert.deepEqual(selectionFormats(result, 2, 3), marks);
+  assert.deepEqual(selectionFormats(result, 3, 4), []);
+});
 
 test('모든 팔레트 색상은 본문 편집을 마쳐도 색상 서식으로 유지된다', () => {
   for (const value of new Set([...palette, ...quickPalette])) {
