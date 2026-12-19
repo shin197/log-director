@@ -237,6 +237,7 @@ export function MessageBlock({
     if (
       getNodeType(draft) === 'divider' &&
       hasDividerCustomOverride(draft.nodeData) &&
+      draft.nodeData?.dividerColor?.trim() &&
       !/^#[0-9a-f]{6}$/i.test((draft.nodeData?.dividerColor ?? '').trim())
     ) {
       notifyError('색상은 #RRGGBB 형식으로 입력해주세요.');

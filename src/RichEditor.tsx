@@ -13,6 +13,7 @@ import {
 import { labels, motions, staticTones, type Body, type Kind } from './inline';
 import { schema, toDoc, fromDoc } from './richDocument';
 import 'prosemirror-view/style/prosemirror.css';
+import { ColorPalette } from './ColorPalette';
 import './richEditor.css';
 
 export type RichHandle = { focus: () => void; cursor: () => number };
@@ -30,18 +31,6 @@ type Props = {
   split?: (options: boolean) => void;
 };
 type Panel = 'ruby' | 'color' | 'highlight' | 'outline' | 'more';
-const palette = [
-  '#ec6565',
-  '#ffae57',
-  '#f5d560',
-  '#68d89a',
-  '#51cfd3',
-  '#78adff',
-  '#bf95ff',
-  '#f590c7',
-  '#ffffff',
-  '#242b36',
-];
 function stateFor(body: Body) {
   return EditorState.create({ doc: toDoc(body), plugins: [history()] });
 }
@@ -283,19 +272,15 @@ export function RichEditor(props: Props) {
   useLayoutEffect(() => {
     const el = toolbar.current;
     if (!anchor || !el) return;
-    el.style.left =
-      Math.max(
-        6,
-        Math.min(innerWidth - el.offsetWidth - 6, anchor.x - el.offsetWidth / 2),
-      ) + 'px';
-    const above = anchor.top - el.offsetHeight - 9;
-    el.style.top =
-      Math.max(
-        6,
-        above >= 6
-          ? above
-          : Math.min(innerHeight - el.offsetHeight - 6, anchor.bottom + 9),
-      ) + 'px';
+    const position = () => {
+      el.style.left = Math.max(6, Math.min(innerWidth - el.offsetWidth - 6, anchor.x - el.offsetWidth / 2)) + 'px';
+      const above = anchor.top - el.offsetHeight - 9;
+      el.style.top = Math.max(6, above >= 6 ? above : Math.min(innerHeight - el.offsetHeight - 6, anchor.bottom + 9)) + 'px';
+    };
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [anchor, panel]);
 
   const view = editor.current;
@@ -341,6 +326,18 @@ export function RichEditor(props: Props) {
   }
   function tools(v: EditorView) {
     const { from, to } = v.state.selection;
+    function selectedColor(type: Kind) {
+      const values = new Set<string>();
+      v.state.doc.nodesBetween(from, to, node => {
+        values.add(schema.marks[type].isInSet(node.marks)?.attrs.value?.toUpperCase() ?? '');
+      });
+      return values.size > 1 ? null : [...values][0] ?? '';
+    }
+    const colors = {
+      color: selectedColor('color'),
+      highlight: selectedColor('highlight'),
+      outline: selectedColor('outline'),
+    };
     function selected(type: Kind): boolean | 'mixed' {
       let any = false,
         all = true;
@@ -351,13 +348,17 @@ export function RichEditor(props: Props) {
       return any && !all ? 'mixed' : any;
     }
     function btn(type: Kind, title: React.ReactNode, action = () => apply(type)) {
+      const color = type === 'color' || type === 'highlight' || type === 'outline'
+        ? colors[type] : undefined;
+      const label = labels[type] + (color === null ? ' · 혼합' : color ? ' · ' + color : '');
       return (
         <button
           key={type}
           type="button"
-          title={labels[type]}
-          aria-label={labels[type]}
-          aria-pressed={selected(type)}
+          title={label}
+          aria-label={label}
+          aria-pressed={color === undefined ? selected(type) : color === null ? 'mixed' : !!color}
+          style={type === 'color' && color ? { textDecorationColor: color } : undefined}
           className={'tool-' + type}
           onClick={action}
         >
@@ -374,7 +375,7 @@ export function RichEditor(props: Props) {
         role="toolbar"
         aria-label="글자 서식"
         onMouseDown={(e) => {
-          if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
+          if (!(e.target instanceof HTMLInputElement) && !(e.target as HTMLElement).closest('.custom-color label')) e.preventDefault();
         }}
         onDoubleClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
@@ -416,12 +417,12 @@ export function RichEditor(props: Props) {
               />
               <path
                 d="M4 12h13l-6.5 6.5zM20 13s-2.5 3-2.5 4.6a2.5 2.5 0 0 0 5 0C22.5 16 20 13 20 13Z"
-                fill="#f5d560"
+                fill={colors.highlight || 'currentColor'}
               />
             </svg>,
             () => setPanel(panel === 'highlight' ? null : 'highlight'),
           )}
-          {btn('outline', <span aria-hidden="true" className="outline-icon">A</span>, () => setPanel(panel === 'outline' ? null : 'outline'))}
+          {btn('outline', <span aria-hidden="true" className="outline-icon" style={{ WebkitTextStrokeColor: colors.outline || undefined }}>A</span>, () => setPanel(panel === 'outline' ? null : 'outline'))}
           <i />
           {btn('ruby', '루비', () => {
             const current = fromDoc(v.state.doc).inlineFormats?.find(
@@ -460,22 +461,10 @@ export function RichEditor(props: Props) {
           </div>
         )}
         {(panel === 'color' || panel === 'highlight' || panel === 'outline') && (
-          <div className="inline-row">
-            {palette.map((c) => (
-              <button
-                key={c}
-                type="button"
-                title={c}
-                aria-label={c}
-                className="swatch"
-                style={{ background: c }}
-                onClick={() => apply(panel, c)}
-              />
-            ))}
-            <button type="button" onClick={() => apply(panel)}>
-              해제
-            </button>
-          </div>
+          <ColorPalette key={panel + ':' + from + ':' + to} value={colors[panel] ?? ''}
+            onDismiss={() => { setPanel(null); v.focus(); }}
+            resetLabel={labels[panel] + ' 해제'} onReset={() => apply(panel)}
+            onApply={color => apply(panel, color)} />
         )}
         {panel === 'ruby' && (
           <div className="inline-row">

@@ -65,6 +65,7 @@ function OptionalColorField({
             <ColorInput
               title={label}
               value={value ?? defaultPickColor}
+              resetLabel={scope === 'card' ? '상위 스타일 따르기' : '기본값 복원'}
               onChange={(next) => onChange(next || undefined)}
             />
             <button
@@ -133,7 +134,8 @@ function BorderColorField({
           <ColorInput
             title={label}
             value={value ?? defaultPickColor}
-            onChange={(next) => onChange(next || defaultPickColor)}
+            resetLabel={unsetLabel}
+            onChange={(next) => onChange(next || undefined)}
           />
           <button
             type="button"
@@ -1485,9 +1487,10 @@ export function StylePanel({
                       <span className="field-label">문서 배경색</span>
                       <ColorInput
                         title="문서 배경색"
+                        resetLabel="테마 기본값 복원"
                         value={globalDraft.pageBgColor}
                         onChange={(pageBgColor) =>
-                          changeGlobalDraft({ pageBgColor: pageBgColor || '#121212' })
+                          changeGlobalDraft({ pageBgColor: pageBgColor || defaultGlobalStyle(globalDraft.baseTheme).pageBgColor })
                         }
                       />
                     </div>
@@ -1524,9 +1527,10 @@ export function StylePanel({
                       <span className="field-label">제목 색상</span>
                       <ColorInput
                         title="로그 제목 색상"
+                        resetLabel="테마 기본값 복원"
                         value={globalDraft.titleColor}
                         onChange={(titleColor) =>
-                          changeGlobalDraft({ titleColor: titleColor || '#EEEEEE' })
+                          changeGlobalDraft({ titleColor: titleColor || defaultGlobalStyle(globalDraft.baseTheme).titleColor })
                         }
                       />
                     </div>
@@ -1561,9 +1565,10 @@ export function StylePanel({
                       <span className="field-label">메타 색상</span>
                       <ColorInput
                         title="타임스탬프 · 채널 색상"
+                        resetLabel="테마 기본값 복원"
                         value={globalDraft.metaColor}
                         onChange={(metaColor) =>
-                          changeGlobalDraft({ metaColor: metaColor || '#888888' })
+                          changeGlobalDraft({ metaColor: metaColor || defaultGlobalStyle(globalDraft.baseTheme).metaColor })
                         }
                       />
                     </div>
@@ -1572,9 +1577,10 @@ export function StylePanel({
                       <span className="field-label">구분선 색상</span>
                       <ColorInput
                         title="메시지 사이의 기본 구분선 색상"
+                        resetLabel="테마 기본값 복원"
                         value={globalDraft.dividerColor}
                         onChange={(dividerColor) =>
-                          changeGlobalDraft({ dividerColor: dividerColor || '#262626' })
+                          changeGlobalDraft({ dividerColor: dividerColor || defaultGlobalStyle(globalDraft.baseTheme).dividerColor })
                         }
                       />
                     </div>
@@ -1656,7 +1662,7 @@ export function StylePanel({
                     onChange={(systemDefaults) =>
                       changeGlobalDraft({
                         systemDefaults,
-                        systemTextColor: systemDefaults.textColor ?? '#888888',
+                        systemTextColor: systemDefaults.textColor ?? defaultGlobalStyle(globalDraft.baseTheme).systemTextColor,
                       })
                     }
                   />

@@ -1,3 +1,5 @@
+import { getContrastTextColor } from './color.ts';
+
 export const labels = {
   ruby: '루비',
   bold: '굵게',
@@ -206,7 +208,7 @@ export function formatStyle(type: Kind, value?: string) {
       ? 'background-color:' +
       value +
       ';color:' +
-      (value === '#242b36' ? '#fff' : '#161c24')
+      getContrastTextColor(value ?? '')
       : '';
 }
 const escapeText = (s: string) =>

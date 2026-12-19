@@ -444,6 +444,8 @@ export function CharacterPanel({
                             <span className="field-label">색상</span>
                             <ColorInput
                               title="캐릭터 색상"
+                              resetValue="#888888"
+                              resetLabel="캐릭터 기본 색상 복원"
                               value={activeDraft.color}
                               onChange={(nextColor) =>
                                 change({ ...activeDraft, color: nextColor })

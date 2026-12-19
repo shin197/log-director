@@ -28,6 +28,14 @@ import {
 import {
   formatColorCodeForInput,
   getContrastTextColor,
+  palette,
+  vivid,
+  quickPalette,
+  recentColors,
+  hexToRgb,
+  rgbToHex,
+  hexToHsv,
+  hsvToHex,
   normalizeColorCodeInput,
   resolvePickerColor,
   toStoredColorValue,
@@ -2197,6 +2205,37 @@ test('스타일 확장 2: 화자 색 테두리, 점선 테두리, 아바타 배�
   assert.equal(reloaded.styles?.global.messageDefaults.panelBorderColor, 'speaker');
 });
 
+test('한 줄 팔레트는 유채색 7개와 흰색, 회색, 검은색을 순서대로 사용한다', () => {
+  assert.deepEqual(vivid, palette.slice(20, 30));
+  assert.deepEqual(quickPalette, [...vivid.slice(0, 3), ...vivid.slice(4, 8), '#FFFFFF', vivid[9], '#000000']);
+  assert.equal(new Set(quickPalette).size, 10);
+  for (let i = 0; i < 9; i++) {
+    const [light, muted, bright, dark] = [0, 10, 20, 30].map(n => hexToHsv(palette[n + i]));
+    assert.ok(light.v > muted.v && muted.v > dark.v);
+    assert.ok(bright.s > muted.s + 25 && bright.v > muted.v);
+  }
+});
+
+test('공통 팔레트는 10열 4줄이고 최근 색상은 중복과 잘못된 값을 제외한 8개다', () => {
+  assert.equal(palette.length, 40);
+  assert.equal(new Set(palette).size, 40);
+  for (const hex of palette) assert.match(hex, /^#[0-9A-F]{6}$/);
+  for (const index of [9, 19, 29, 39]) assert.equal(new Set(hexToRgb(palette[index])).size, 1);
+  assert.deepEqual(recentColors(null), []);
+  assert.deepEqual(recentColors(['#abcdef', 1, '', 'red', '#ABCDEF', '#bad', ...palette]),
+    ['#ABCDEF', ...palette.slice(0,7)]);
+});
+
+test('HSV와 RGB는 무채색, 색상환 경계와 팔레트의 원래 HEX 값을 보존한다', () => {
+  for (const hex of [...palette,'#0000FF','#FFFF00','#FF00FF','#00FF00','#00FFFF','#010203']) {
+    assert.equal(hsvToHex(hexToHsv(hex)),hex);
+    assert.equal(rgbToHex(hexToRgb(hex)),hex);
+  }
+  assert.equal(hexToHsv('#888888',221).h,221);
+  assert.equal(hsvToHex({h:360,s:100,v:100}),'#FF0000');
+  assert.equal(hsvToHex({h:120,s:50,v:80}),'#66CC66');
+});
+
 test('컬러 입력 유틸: # 자동 제거(직접 입력·붙여넣기), 저장값 변환, 대비 글자색 계산', () => {
   // # 직접 입력 및 클립보드 붙여넣기 시 #·공백 자동 제거, 대문자 변환 및 6자리 유지
   assert.equal(normalizeColorCodeInput('#123456'), '123456');
@@ -3804,7 +3843,23 @@ test('이미지 확대 보기(Q 홀드): 키 판별, 입력창 차단, 커서 �
 });
 
 import { inlineHtml, transformBody, validFormats, type Body } from './inline.ts';
+test('형광펜은 배경색 대비를 적용하며 명시적으로 선택한 글자색은 안쪽에 유지한다', () => {
+  const mark = {type:'highlight' as const, start:0, end:2, value:'#112233'};
+  assert.match(inlineHtml({text:'성공',inlineFormats:[mark]}),/background-color:#112233;color:#ffffff/);
+  const html = inlineHtml({text:'성공',inlineFormats:[{...mark,value:'#FFFFEE'},
+    {type:'color', start:1, end:2, value:'#AA4455'}]});
+  assert.match(html,/background-color:#FFFFEE;color:#000000">성<span class="ld-color" style="color:#AA4455">공/);
+});
 import { fromDoc, toDoc } from './richDocument.ts';
+
+test('모든 팔레트 색상은 본문 편집을 마쳐도 색상 서식으로 유지된다', () => {
+  for (const value of new Set([...palette, ...quickPalette])) {
+    for (const type of ['color', 'highlight', 'outline'] as const) {
+      const body = { text: '글', inlineFormats: [{ start: 0, end: 1, type, value }] };
+      assert.deepEqual(fromDoc(toDoc(body)), body);
+    }
+  }
+});
 
 test('루비와 겹친 기존 방점은 양끝만 남고 새 반복 효과는 정적 출력에서 해제된다', () => {
   const body: Body = {text:'가나다라', inlineFormats:[

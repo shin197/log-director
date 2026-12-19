@@ -140,6 +140,7 @@ export function DividerFields({
             <ColorInput
               className="editor-color-group"
               title="사용자 지정 색상 (#RRGGBB)"
+              resetLabel="전역 구분선 색상 따르기"
               value={values.dividerColor}
               onChange={(dividerColor) => onChange({ ...values, dividerColor })}
             />
