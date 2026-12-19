@@ -3,10 +3,12 @@ import { formatRelativeTime, type AutosavePayload } from './storage';
 
 export function RestoreDialog({
   autosave,
+  linkedFileName,
   onConfirm,
   onCancel,
 }: {
   autosave: AutosavePayload;
+  linkedFileName?: string | null;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -31,7 +33,11 @@ export function RestoreDialog({
         <p className="restore-dialog-title">
           이전 작업이 남아있어요 ({timeAgo} 자동저장).
         </p>
-        <p className="restore-dialog-desc">복원할까요?</p>
+        <p className="restore-dialog-desc">
+          {linkedFileName
+            ? `복원할까요? (연결된 파일: ${linkedFileName})`
+            : '복원할까요?'}
+        </p>
       </div>
       <div className="restore-dialog-actions">
         <button

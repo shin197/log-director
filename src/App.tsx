@@ -73,9 +73,19 @@ import { HelpSheet, type HelpContext } from './HelpSheet';
 import {
   isMeaningfulProject,
   loadAutosave,
+  loadAutosaveFileHandle,
   saveAutosave,
+  saveAutosaveFileHandle,
   type AutosavePayload,
 } from './storage';
+import {
+  isProjectJsonText,
+  openFileWithFileSystem,
+  saveProjectWithFileSystem,
+  serializeProjectForSave,
+  suggestProjectFilename,
+  type FileSystemFileHandleLike,
+} from './fileSystemAccess';
 import {
   applyBulkEditToProject,
   applyBulkPatch,
@@ -172,16 +182,34 @@ function App() {
   const [focusSceneId, setFocusSceneId] = useState<string | null>(null);
   const [focusSectionId, setFocusSectionId] = useState<string | null>(null);
   const [pendingRestore, setPendingRestore] = useState<AutosavePayload | null>(null);
+  const [pendingRestoreHandle, setPendingRestoreHandle] =
+    useState<FileSystemFileHandleLike | null>(null);
+  const [fileHandle, setFileHandle] = useState<FileSystemFileHandleLike | null>(null);
+  const [savedProject, setSavedProject] = useState<Project | null>(p);
+  const [saveMenuOpen, setSaveMenuOpen] = useState(false);
+  const saveMenuWrapRef = useRef<HTMLDivElement>(null);
+  const openFileInputRef = useRef<HTMLInputElement>(null);
+  const isSavingRef = useRef(false);
   const pRef = useRef(p);
   pRef.current = p;
 
+  const isDirty = savedProject ? p !== savedProject : isMeaningfulProject(p);
+
+  function updateLinkedHandle(nextHandle: FileSystemFileHandleLike | null) {
+    setFileHandle(nextHandle);
+    void saveAutosaveFileHandle(nextHandle);
+  }
+
   useEffect(() => {
     let cancelled = false;
-    void loadAutosave().then((loaded) => {
-      if (cancelled || !loaded) return;
-      if (isMeaningfulProject(pRef.current)) return;
-      setPendingRestore(loaded);
-    });
+    void Promise.all([loadAutosave(), loadAutosaveFileHandle()]).then(
+      ([loaded, loadedHandle]) => {
+        if (cancelled || !loaded) return;
+        if (isMeaningfulProject(pRef.current)) return;
+        setPendingRestore(loaded);
+        setPendingRestoreHandle(loadedHandle);
+      },
+    );
     return () => {
       cancelled = true;
     };
@@ -204,12 +232,21 @@ function App() {
     resetInteraction();
     setQuery('');
     setSearchActive(false);
-    setNotice('이전 작업을 복원했습니다.');
+    updateLinkedHandle(pendingRestoreHandle);
+    setSavedProject(null);
+    setNotice(
+      pendingRestoreHandle
+        ? `이전 작업을 복원했습니다. ('${pendingRestoreHandle.name}' 연결됨 — Ctrl+S로 덮어쓸 수 있습니다)`
+        : '이전 작업을 복원했습니다.',
+    );
     setPendingRestore(null);
+    setPendingRestoreHandle(null);
   }
 
   function handleCancelRestore() {
     setPendingRestore(null);
+    setPendingRestoreHandle(null);
+    void saveAutosaveFileHandle(null);
   }
 
   const commit = (next: Project) => {
@@ -1262,6 +1299,129 @@ function App() {
     setTimeout(() => URL.revokeObjectURL(u), 1000);
   }
 
+  async function handleSaveProject(saveAs = false) {
+    if (isSavingRef.current) return;
+    isSavingRef.current = true;
+    setSaveMenuOpen(false);
+    try {
+      const content = serializeProjectForSave(p);
+      const suggestedName =
+        fileHandle && !saveAs ? fileHandle.name : suggestProjectFilename(p.title);
+      const res = await saveProjectWithFileSystem({
+        content,
+        suggestedName,
+        handle: fileHandle,
+        saveAs,
+        fallbackDownload: save,
+      });
+      if (res.status === 'cancelled') return;
+      updateLinkedHandle(res.handle);
+      setSavedProject(p);
+      const draftHint =
+        editingId || bulkEdit ? ' (열려 있는 편집 초안은 먼저 저장해 주세요)' : '';
+      if (res.method === 'overwrite') {
+        setNotice(`'${res.fileName}' 파일에 저장했습니다.${draftHint}`);
+      } else if (res.method === 'picker') {
+        setNotice(
+          `'${res.fileName}' 파일로 저장하고 연결했습니다. 이후 Ctrl+S로 바로 덮어씁니다.${draftHint}`,
+        );
+      } else {
+        setNotice(`'${res.fileName}' 파일을 다운로드했습니다.${draftHint}`);
+      }
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      isSavingRef.current = false;
+    }
+  }
+
+  function applyOpenedFileText(
+    raw: string,
+    name: string,
+    handle: FileSystemFileHandleLike | null,
+  ) {
+    const isProjectFile = isProjectJsonText(raw);
+    const next = parse(raw, name);
+    if (
+      (p.blocks.length || isDirty) &&
+      !confirm(
+        '현재 작업을 교체합니다. 저장하지 않은 편집은 사라집니다. 계속할까요?',
+      )
+    ) {
+      return;
+    }
+    const linked = isProjectFile ? handle : null;
+    setP(next);
+    setPast([]);
+    setFuture([]);
+    resetInteraction();
+    setQuery('');
+    setSearchActive(false);
+    updateLinkedHandle(linked);
+    setSavedProject(isProjectFile ? next : null);
+    setNotice(
+      linked
+        ? `${next.blocks.length.toLocaleString()}개 블록을 불러왔습니다. ('${linked.name}' 연결됨 — Ctrl+S로 바로 덮어씁니다)`
+        : `${next.blocks.length.toLocaleString()}개 블록을 불러왔습니다.`,
+    );
+  }
+
+  async function handleOpenProjectOrLogClick() {
+    try {
+      const res = await openFileWithFileSystem();
+      if (res.status === 'unsupported') {
+        openFileInputRef.current?.click();
+        return;
+      }
+      if (res.status === 'cancelled') return;
+      applyOpenedFileText(res.raw, res.name, res.handle);
+    } catch (err) {
+      notifyError(err);
+    }
+  }
+
+  const saveProjectRef = useRef(handleSaveProject);
+  saveProjectRef.current = handleSaveProject;
+
+  useEffect(() => {
+    const onSaveKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        (e.code === 'KeyS' || e.key.toLowerCase() === 's')
+      ) {
+        e.preventDefault();
+        if (e.repeat || document.querySelector('dialog[open]')) return;
+        void saveProjectRef.current(e.shiftKey);
+      }
+    };
+    window.addEventListener('keydown', onSaveKey);
+    return () => window.removeEventListener('keydown', onSaveKey);
+  }, []);
+
+  useEffect(() => {
+    if (!saveMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (target.isConnected && !saveMenuWrapRef.current?.contains(target)) {
+        setSaveMenuOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setSaveMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onEsc, true);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onEsc, true);
+    };
+  }, [saveMenuOpen]);
+
   const channels = useMemo(() => collectChannels(p.blocks), [p.blocks]);
   const sceneByMessageId = useMemo(
     () => new Map(normalizeScenes(p.scenes, p.blocks).map((s) => [s.messageId, s])),
@@ -1506,46 +1666,58 @@ function App() {
             value={p.title}
             onChange={(e) => commit({ ...p, title: e.target.value })}
           />
+          {fileHandle ? (
+            <span
+              className={`header-file-badge${isDirty ? ' is-dirty' : ''}`}
+              title={`연결된 파일: ${fileHandle.name}${isDirty ? ' (저장되지 않은 변경 있음 · Ctrl+S)' : ' (저장됨)'}`}
+            >
+              <span className="header-file-name">{fileHandle.name}</span>
+              {isDirty && (
+                <span className="header-dirty-dot" aria-label="미저장 변경 있음">
+                  ●
+                </span>
+              )}
+            </span>
+          ) : (
+            isDirty && (
+              <span
+                className="header-file-badge is-unlinked is-dirty"
+                title="저장되지 않은 변경 있음 (Ctrl+S로 파일 저장)"
+              >
+                <span>미저장</span>
+                <span className="header-dirty-dot" aria-hidden="true">
+                  ●
+                </span>
+              </span>
+            )
+          )}
         </div>
         <div className="header-actions">
-          <label
-            className="button compact-btn"
-            title="JSON, HTML, Markdown, TXT 로그 또는 프로젝트 JSON 열기"
+          <button
+            type="button"
+            className="compact-btn"
+            title="JSON, HTML, Markdown, TXT 로그 또는 프로젝트 JSON 열기 (.project.json은 저장 대상에 자동 연결)"
+            onClick={() => void handleOpenProjectOrLogClick()}
           >
             열기
-            <input
-              type="file"
-              accept=".json,.html,.htm,.md,.markdown,.txt"
-              hidden
-              onChange={async (e) => {
-                const f = e.target.files?.[0];
-                if (!f) return;
-                try {
-                  const next = parse(await f.text(), f.name);
-                  if (
-                    p.blocks.length &&
-                    !confirm(
-                      '현재 작업을 교체합니다. 저장하지 않은 편집은 사라집니다. 계속할까요?',
-                    )
-                  )
-                    return;
-                  setP(next);
-                  setPast([]);
-                  setFuture([]);
-                  resetInteraction();
-                  setQuery('');
-                  setSearchActive(false);
-                  setNotice(
-                    `${next.blocks.length.toLocaleString()}개 블록을 불러왔습니다.`,
-                  );
-                } catch (err) {
-                  notifyError(err);
-                } finally {
-                  e.target.value = '';
-                }
-              }}
-            />
-          </label>
+          </button>
+          <input
+            ref={openFileInputRef}
+            type="file"
+            accept=".json,.html,.htm,.md,.markdown,.txt"
+            hidden
+            onChange={async (e) => {
+              const f = e.target.files?.[0];
+              if (!f) return;
+              try {
+                applyOpenedFileText(await f.text(), f.name, null);
+              } catch (err) {
+                notifyError(err);
+              } finally {
+                e.target.value = '';
+              }
+            }}
+          />
           <button
             type="button"
             className="compact-btn"
@@ -1589,21 +1761,75 @@ function App() {
               }
             }}
           />
-          <button
-            type="button"
-            className="compact-btn"
-            title="프로젝트 저장 (.project.json)"
-            onClick={() => {
-              const preserve = p.display?.preserveOriginals ?? true;
-              const toSave = {
-                ...(preserve ? p : { ...p, original: [] }),
-                format: PROJECT_FORMAT,
-              };
-              save(JSON.stringify(toSave, null, 2), (p.title || 'log') + '.project.json');
-            }}
-          >
-            저장
-          </button>
+          <div className="save-split-wrap" ref={saveMenuWrapRef}>
+            <button
+              type="button"
+              className="compact-btn save-split-main"
+              title={
+                fileHandle
+                  ? `'${fileHandle.name}'에 덮어쓰기 저장 (Ctrl+S)`
+                  : '프로젝트 저장 (.project.json · Ctrl+S)'
+              }
+              onClick={() => void handleSaveProject(false)}
+            >
+              저장
+            </button>
+            <button
+              type="button"
+              className="compact-btn save-split-caret"
+              aria-label="저장 옵션 열기"
+              aria-expanded={saveMenuOpen}
+              aria-pressed={saveMenuOpen}
+              title="다른 이름으로 저장 (Ctrl+Shift+S) 및 파일 연결 옵션"
+              onClick={() => setSaveMenuOpen((v) => !v)}
+            >
+              ▾
+            </button>
+            {saveMenuOpen && (
+              <div className="save-split-menu" role="menu" aria-label="저장 메뉴">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="save-menu-item"
+                  onClick={() => void handleSaveProject(false)}
+                >
+                  <span className="save-menu-label">
+                    {fileHandle ? `저장 (${fileHandle.name})` : '저장'}
+                  </span>
+                  <kbd className="save-menu-kbd">Ctrl+S</kbd>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="save-menu-item"
+                  onClick={() => void handleSaveProject(true)}
+                >
+                  <span className="save-menu-label">다른 이름으로 저장…</span>
+                  <kbd className="save-menu-kbd">Ctrl+Shift+S</kbd>
+                </button>
+                {fileHandle && (
+                  <>
+                    <div className="save-menu-divider" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="save-menu-item is-muted"
+                      onClick={() => {
+                        const prevName = fileHandle.name;
+                        updateLinkedHandle(null);
+                        setSaveMenuOpen(false);
+                        setNotice(
+                          `'${prevName}' 파일과의 직접 저장 연결을 해제했습니다.`,
+                        );
+                      }}
+                    >
+                      <span className="save-menu-label">파일 연결 해제</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
           <button
             type="button"
             className="primary compact-btn"
@@ -1617,6 +1843,7 @@ function App() {
       {pendingRestore && (
         <RestoreDialog
           autosave={pendingRestore}
+          linkedFileName={pendingRestoreHandle?.name ?? null}
           onConfirm={handleConfirmRestore}
           onCancel={handleCancelRestore}
         />

@@ -4303,3 +4303,218 @@ test('정규식 치환: 캡처 그룹($1, $<name>), 줄바꿈(\\n), 0길이 매�
   });
   assert.equal(bulkReplaced.blocks[2].text, '(HP 12\nMP 345)');
 });
+
+import {
+  isProjectJsonText,
+  openFileWithFileSystem,
+  saveProjectWithFileSystem,
+  serializeProjectForSave,
+  suggestProjectFilename,
+  type FileSystemFileHandleLike,
+} from './fileSystemAccess.ts';
+
+test('파일 시스템 직접 연결(Ctrl+S 덮어쓰기 · Ctrl+Shift+S 다른 이름으로 저장 · 원본 입력 파일 보호 · 폴백)', async () => {
+  // 1) 프로젝트 JSON만 덮어쓰기 연결을 허용하고 원본/내보내기 JSON·HTML·TXT는 거부
+  assert.equal(
+    isProjectJsonText('\uFEFF{"format":"log-director","version":1,"title":"A","original":[],"blocks":[]}'),
+    true,
+  );
+  assert.equal(
+    isProjectJsonText('{"format":"log-studio","version":1,"title":"A","original":[],"blocks":[]}'),
+    true,
+  );
+  assert.equal(
+    isProjectJsonText('{"messages":[{"speaker":"GM","text":"시작"}]}'),
+    false,
+  );
+  assert.equal(
+    isProjectJsonText('{"title":"완성본","messageCount":1,"messages":[]}'),
+    false,
+  );
+  assert.equal(isProjectJsonText('<html><body>로그</body></html>'), false);
+
+  // 2) Windows 파일명 금지 문자 치환 및 직렬화 식별자 검증
+  assert.equal(suggestProjectFilename('1부: 안개/비밀?'), '1부_ 안개_비밀_.project.json');
+  assert.equal(suggestProjectFilename(''), 'log.project.json');
+  assert.equal(suggestProjectFilename('session.project.json'), 'session.project.json');
+
+  const demoProj = parse(
+    JSON.stringify({ messages: [{ speaker: 'A', text: '안녕' }] }),
+    'raw.json',
+  );
+  const savedText = serializeProjectForSave(demoProj);
+  assert.equal(JSON.parse(savedText).format, 'log-director');
+  assert.equal(JSON.parse(savedText).original.length, 1);
+  const strippedText = serializeProjectForSave({
+    ...demoProj,
+    display: { ...defaultDisplay, preserveOriginals: false },
+  });
+  assert.deepEqual(JSON.parse(strippedText).original, []);
+
+  // 3) 가상 핸들 생성 도우미
+  const makeMockHandle = (
+    name: string,
+    initialText = '',
+    perm: PermissionState = 'granted',
+  ): FileSystemFileHandleLike & { written: string[]; requestCalls: number } => {
+    let current = initialText;
+    let state: PermissionState = perm;
+    const handle = {
+      name,
+      written: [] as string[],
+      requestCalls: 0,
+      async getFile() {
+        return {
+          name,
+          async text() {
+            return current;
+          },
+        };
+      },
+      async queryPermission() {
+        return state;
+      },
+      async requestPermission() {
+        handle.requestCalls += 1;
+        state = 'granted';
+        return state;
+      },
+      async createWritable() {
+        let buf = '';
+        return {
+          async write(data: string | Blob | BufferSource) {
+            buf += String(data);
+          },
+          async close() {
+            current = buf;
+            handle.written.push(buf);
+          },
+        };
+      },
+    };
+    return handle;
+  };
+
+  // 4) 열기: 프로젝트 파일은 핸들 연결, 원본 코코포리아 JSON은 핸들 null(원본 보호)
+  const projHandle = makeMockHandle('ep1.project.json', savedText);
+  const openedProj = await openFileWithFileSystem({
+    showOpenFilePicker: async () => [projHandle],
+  });
+  assert.equal(openedProj.status, 'opened');
+  if (openedProj.status === 'opened') {
+    assert.equal(openedProj.isProjectFile, true);
+    assert.equal(openedProj.handle, projHandle);
+  }
+
+  const rawHandle = makeMockHandle(
+    'ccfolia_raw.json',
+    '{"messages":[{"speaker":"GM","text":"원본"}]}',
+  );
+  const openedRaw = await openFileWithFileSystem({
+    showOpenFilePicker: async () => [rawHandle],
+  });
+  assert.equal(openedRaw.status, 'opened');
+  if (openedRaw.status === 'opened') {
+    assert.equal(openedRaw.isProjectFile, false);
+    assert.equal(openedRaw.handle, null);
+  }
+
+  // 5) 저장 흐름: 최초 저장(picker) -> Ctrl+S 덮어쓰기(overwrite, picker 호출 없음) -> Ctrl+Shift+S(새 핸들 전환)
+  let pickerCount = 0;
+  const firstTarget = makeMockHandle('first.project.json', '', 'prompt');
+  const secondTarget = makeMockHandle('second.project.json', '');
+  const downloads: Array<{ name: string; content: string }> = [];
+  const fallback = (content: string, fileName: string) => {
+    downloads.push({ name: fileName, content });
+  };
+  const pickerEnv = {
+    showSaveFilePicker: async () => {
+      pickerCount += 1;
+      return pickerCount === 1 ? firstTarget : secondTarget;
+    },
+  };
+
+  // 최초 Ctrl+S (핸들 없음 -> 탐색기 선택 후 연결)
+  const r1 = await saveProjectWithFileSystem({
+    content: '{"v":1}',
+    suggestedName: 'first.project.json',
+    handle: null,
+    saveAs: false,
+    env: pickerEnv,
+    fallbackDownload: fallback,
+  });
+  assert.equal(r1.status, 'saved');
+  if (r1.status !== 'saved') throw new Error('expected saved');
+  assert.equal(r1.method, 'picker');
+  assert.equal(r1.handle, firstTarget);
+  assert.equal(pickerCount, 1);
+  assert.equal(firstTarget.requestCalls, 1);
+  assert.deepEqual(firstTarget.written, ['{"v":1}']);
+
+  // 두 번째 Ctrl+S (연결된 핸들에 즉시 덮어쓰기 — picker 재호출 없음)
+  const r2 = await saveProjectWithFileSystem({
+    content: '{"v":2}',
+    suggestedName: 'first.project.json',
+    handle: r1.handle,
+    saveAs: false,
+    env: pickerEnv,
+    fallbackDownload: fallback,
+  });
+  assert.equal(r2.status, 'saved');
+  if (r2.status !== 'saved') throw new Error('expected saved');
+  assert.equal(r2.method, 'overwrite');
+  assert.equal(r2.handle, firstTarget);
+  assert.equal(pickerCount, 1);
+  assert.deepEqual(firstTarget.written, ['{"v":1}', '{"v":2}']);
+
+  // Ctrl+Shift+S (다른 이름으로 저장 — 새 핸들로 전환)
+  const r3 = await saveProjectWithFileSystem({
+    content: '{"v":3}',
+    suggestedName: 'second.project.json',
+    handle: r2.handle,
+    saveAs: true,
+    env: pickerEnv,
+    fallbackDownload: fallback,
+  });
+  assert.equal(r3.status, 'saved');
+  if (r3.status !== 'saved') throw new Error('expected saved');
+  assert.equal(r3.method, 'picker');
+  assert.equal(r3.handle, secondTarget);
+  assert.equal(pickerCount, 2);
+  assert.deepEqual(secondTarget.written, ['{"v":3}']);
+  assert.equal(downloads.length, 0);
+
+  // 6) 사용자 취소(AbortError) 및 미지원 환경 다운로드 폴백
+  const cancelRes = await saveProjectWithFileSystem({
+    content: '{"v":4}',
+    suggestedName: 'x.project.json',
+    handle: null,
+    saveAs: false,
+    env: {
+      showSaveFilePicker: async () => {
+        const err = new Error('User cancelled');
+        err.name = 'AbortError';
+        throw err;
+      },
+    },
+    fallbackDownload: fallback,
+  });
+  assert.equal(cancelRes.status, 'cancelled');
+  assert.equal(downloads.length, 0);
+
+  const fallbackRes = await saveProjectWithFileSystem({
+    content: '{"v":5}',
+    suggestedName: 'fallback.project.json',
+    handle: null,
+    saveAs: false,
+    env: {},
+    fallbackDownload: fallback,
+  });
+  assert.equal(fallbackRes.status, 'saved');
+  if (fallbackRes.status === 'saved') {
+    assert.equal(fallbackRes.method, 'download');
+    assert.equal(fallbackRes.handle, null);
+  }
+  assert.equal(downloads.length, 1);
+  assert.equal(downloads[0].name, 'fallback.project.json');
+});

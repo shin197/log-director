@@ -67,6 +67,7 @@ const CONTEXT_CONTENT: Record<
           { key: 'Ctrl+G', desc: '메시지 번호로 이동' },
           { key: 'Ctrl+H', desc: '선택한 메시지 치환 (.* 정규식 토글 지원)' },
           { key: 'Home / End', desc: '필터 해제 후 맨 처음 / 맨 끝으로 이동' },
+          { key: 'Ctrl+S / Ctrl+Shift+S', desc: '프로젝트 저장(연결 파일 덮어쓰기) / 다른 이름으로 저장' },
           { key: 'Ctrl+Z / Ctrl+Y', desc: '실행 취소 / 다시 하기' },
           { key: 'Del', desc: '삭제' }
         ],

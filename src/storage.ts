@@ -1,10 +1,12 @@
 import { PROJECT_FORMAT, validateLogStudioProject, type Project } from './core.ts';
+import type { FileSystemFileHandleLike } from './fileSystemAccess.ts';
 import { SYSTEM_CHARACTER_ID } from './systemCharacter.ts';
 
 export const AUTOSAVE_DB_NAME = 'log-director';
 export const AUTOSAVE_DB_VERSION = 1;
 export const AUTOSAVE_STORE_NAME = 'autosave';
 export const AUTOSAVE_KEY = 'log-director:autosave';
+export const AUTOSAVE_HANDLE_KEY = 'log-director:autosave-handle';
 export const LEGACY_AUTOSAVE_DB_NAME = 'log-studio';
 export const LEGACY_AUTOSAVE_KEY = 'log-studio:autosave';
 
@@ -169,6 +171,11 @@ export async function clearAutosave(): Promise<void> {
     // ignore
   }
   try {
+    await idbDelete(AUTOSAVE_HANDLE_KEY, AUTOSAVE_DB_NAME);
+  } catch {
+    // ignore
+  }
+  try {
     await idbDelete(LEGACY_AUTOSAVE_KEY, LEGACY_AUTOSAVE_DB_NAME);
   } catch {
     // ignore
@@ -178,5 +185,38 @@ export async function clearAutosave(): Promise<void> {
     globalThis.localStorage?.removeItem(LEGACY_AUTOSAVE_KEY);
   } catch {
     // ignore
+  }
+}
+
+export async function saveAutosaveFileHandle(
+  handle: FileSystemFileHandleLike | null,
+): Promise<void> {
+  try {
+    if (!handle) {
+      await idbDelete(AUTOSAVE_HANDLE_KEY, AUTOSAVE_DB_NAME);
+      return;
+    }
+    await idbPut(AUTOSAVE_HANDLE_KEY, handle);
+  } catch {
+    // FileSystemFileHandle 직렬화를 지원하지 않는 환경은 조용히 무시
+  }
+}
+
+export async function loadAutosaveFileHandle(): Promise<FileSystemFileHandleLike | null> {
+  try {
+    const raw = await idbGet(AUTOSAVE_HANDLE_KEY, AUTOSAVE_DB_NAME);
+    if (
+      raw &&
+      typeof raw === 'object' &&
+      'name' in raw &&
+      typeof (raw as { name?: unknown }).name === 'string' &&
+      'createWritable' in raw &&
+      typeof (raw as { createWritable?: unknown }).createWritable === 'function'
+    ) {
+      return raw as FileSystemFileHandleLike;
+    }
+    return null;
+  } catch {
+    return null;
   }
 }
