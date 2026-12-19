@@ -391,12 +391,13 @@ export function replaceBlocks(
   ids: Set<string>,
   find: string,
   to: string,
+  useRegex = false,
 ): Project {
   if (!find) return p;
   return {
     ...p,
     blocks: p.blocks.map((b) =>
-      ids.has(b.id) ? { ...b, ...transformBody(b,find,to) } : b,
+      ids.has(b.id) ? { ...b, ...transformBody(b, find, to, '', '', useRegex) } : b,
     ),
   };
 }

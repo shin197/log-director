@@ -3837,7 +3837,14 @@ test('이미지 확대 보기(Q 홀드): 키 판별, 입력창 차단, 커서 �
   assert.ok((largeFit.height ?? 0) <= 592);
 });
 
-import { inlineHtml, transformBody, validFormats, type Body } from './inline.ts';
+import {
+  compileUserRegex,
+  hasReplaceMatch,
+  inlineHtml,
+  transformBody,
+  validFormats,
+  type Body,
+} from './inline.ts';
 test('형광펜은 배경색 대비를 적용하며 명시적으로 선택한 글자색은 안쪽에 유지한다', () => {
   const mark = { type: 'highlight' as const, start: 0, end: 2, value: '#112233' };
   assert.match(inlineHtml({ text: '성공', inlineFormats: [mark] }), /background-color:#112233;color:#ffffff/);
@@ -4151,4 +4158,148 @@ test('신규 정적 톤 효과와 감정 모션 효과의 편집 왕복 및 HTML
     }
     assert.equal(inlineHtml(body, false), '감정');
   }
+});
+
+test('정규식 검색(regex:, -regex:): 따옴표·백슬래시·플래그·칩 왕복 및 실시간 입력 보정', () => {
+  const noPunctQuote: Block = {
+    id: 'm1',
+    characterId: null,
+    speaker: '제타',
+    text: '"안녕"',
+    diceResult: '',
+    channel: '메인',
+    sourceType: 'normal',
+  };
+  const withPunctQuote: Block = {
+    id: 'm2',
+    characterId: null,
+    speaker: '제타',
+    text: '"안녕."',
+    diceResult: '',
+    channel: '메인',
+    sourceType: 'normal',
+  };
+  const diceAndSlash: Block = {
+    id: 'm3',
+    characterId: null,
+    speaker: 'GM',
+    text: '경로 C:\\logs\\session_01',
+    diceResult: '1D100<=45 크리티컬',
+    channel: '메인',
+    sourceType: 'normal',
+  };
+
+  // 1) 큰따옴표로 끝나고 문장부호가 없는 대사: 이스케이프 없는 따옴표 패턴과 칩 직렬화 왕복
+  const predUnquoted = compileQuery('regex:[^.!?…"]"$');
+  assert.equal(predUnquoted(noPunctQuote), true);
+  assert.equal(predUnquoted(withPunctQuote), false);
+  assert.equal(predUnquoted(diceAndSlash), false);
+
+  const chipParsed = parseQueryToChipsAndText('from:제타 regex:[^.!?…"]"$');
+  assert.equal(chipParsed.chips.length, 2);
+  assert.deepEqual(formatChipDisplay(chipParsed.chips[1]), {
+    icon: '.*',
+    label: '[^.!?…"]"$',
+  });
+  const serialized = chipParsed.chips.map(formatChipToken).join(' ');
+  const predRoundTrip = compileQuery(sanitizeLiveQuery(serialized));
+  assert.equal(predRoundTrip(noPunctQuote), true);
+  assert.equal(predRoundTrip(withPunctQuote), false);
+
+  // 2) 백슬래시(\d+, \\) 및 제외(-regex:), /패턴/플래그(i, m) 문법 검증
+  assert.equal(compileQuery('regex:\\d+')(diceAndSlash), true);
+  assert.equal(compileQuery('regex:\\d+')(noPunctQuote), false);
+  assert.equal(compileQuery('-regex:\\d+')(noPunctQuote), true);
+  assert.equal(compileQuery('regex:\\\\')(diceAndSlash), true);
+  assert.equal(compileQuery('regex:\\\\')(noPunctQuote), false);
+
+  const slashChip = formatChipToken({ key: 'regex', value: '\\\\', negative: false });
+  assert.equal(compileQuery(sanitizeLiveQuery(slashChip))(diceAndSlash), true);
+  assert.equal(compileQuery(sanitizeLiveQuery(slashChip))(noPunctQuote), false);
+
+  assert.equal(compileQuery('regex:/1d100/i')(diceAndSlash), true);
+  assert.equal(compileQuery('regex:1d100')(diceAndSlash), false);
+
+  // 3) 미완성 정규식은 sanitizeLiveQuery에서 건너뛰고, compileQuery 직접 호출 시에는 오류 발생
+  assert.equal(sanitizeLiveQuery('from:제타 regex:['), 'from:제타');
+  assert.throws(() => compileQuery('regex:['), /잘못된 정규식/);
+  assert.throws(() => compileUserRegex('(unclosed'), /잘못된 정규식/);
+});
+
+test('정규식 치환: 캡처 그룹($1, $<name>), 줄바꿈(\\n), 0길이 매칭 및 인라인 서식 범위 보존', () => {
+  const raw = JSON.stringify({
+    messages: [
+      { speaker: 'A', text: '"안녕"', channel: '메인' },
+      { speaker: 'B', text: '"반가워!"', channel: '메인' },
+      { speaker: 'C', text: 'HP 12 / MP 345', channel: '메인' },
+    ],
+  });
+  const project = parse(raw, 'regex-replace.json');
+  project.blocks[0].inlineFormats = [{ type: 'bold', start: 1, end: 3 }];
+  project.blocks[2].inlineFormats = [
+    { type: 'bold', start: 3, end: 5 },
+    { type: 'italic', start: 8, end: 14 },
+  ];
+  const allIds = new Set(project.blocks.map((b) => b.id));
+
+  // 1) 문장부호 없이 큰따옴표로 끝나는 대사에만 마침표 추가 + 서식 보존
+  assert.equal(hasReplaceMatch(project.blocks[0].text, '([^.!?…"])$', false), false);
+  assert.equal(hasReplaceMatch(project.blocks[0].text, '([^.!?…"])"$', true), true);
+  assert.equal(hasReplaceMatch(project.blocks[1].text, '([^.!?…"])"$', true), false);
+
+  const punctuated = replaceBlocks(project, allIds, '([^.!?…"])"$', '$1."', true);
+  assert.equal(punctuated.blocks[0].text, '"안녕."');
+  assert.equal(punctuated.blocks[1].text, '"반가워!"');
+  // '녕"' 부분(index 2..4)이 치환되었으므로 [1, 3)('안녕') 중 완전히 덮이지 않은 끝 경계는 [1, 2)('안')만 유지
+  assert.deepEqual(punctuated.blocks[0].inlineFormats, [
+    { type: 'bold', start: 1, end: 2 },
+  ]);
+
+  // 2) 가변 길이 숫자 캡처 치환 + 전체 덮는 서식 확장
+  const numbered = replaceBlocks(
+    project,
+    new Set([project.blocks[2].id]),
+    '(?<num>\\d+)',
+    '[$<num>]',
+    true,
+  );
+  assert.equal(numbered.blocks[2].text, 'HP [12] / MP [345]');
+  assert.deepEqual(numbered.blocks[2].inlineFormats, [
+    { type: 'bold', start: 3, end: 7 },
+    { type: 'italic', start: 10, end: 18 },
+  ]);
+
+  // 3) 0길이 매칭(^, $)과 \n 줄바꿈 이스케이프 및 일괄 편집 정규식 치환
+  const zeroStart = transformBody(
+    { text: '대사', inlineFormats: [{ type: 'bold', start: 0, end: 2 }] },
+    '^',
+    '> ',
+    '',
+    '',
+    true,
+  );
+  assert.equal(zeroStart.text, '> 대사');
+  assert.deepEqual(zeroStart.inlineFormats, [{ type: 'bold', start: 2, end: 4 }]);
+
+  const zeroEnd = transformBody(
+    { text: '대사', inlineFormats: [{ type: 'bold', start: 0, end: 2 }] },
+    '$',
+    '!',
+    '',
+    '',
+    true,
+  );
+  assert.equal(zeroEnd.text, '대사!');
+  assert.deepEqual(zeroEnd.inlineFormats, [{ type: 'bold', start: 0, end: 2 }]);
+
+  const bulk = createBulkEditState(project.blocks[2].id, new Set([project.blocks[2].id]), project.blocks[2]);
+  const bulkReplaced = applyBulkEditToProject(project, {
+    ...bulk,
+    textPrefix: '(',
+    textSuffix: ')',
+    replaceFind: '\\s*/\\s*',
+    replaceTo: '\\n',
+    replaceRegex: true,
+  });
+  assert.equal(bulkReplaced.blocks[2].text, '(HP 12\nMP 345)');
 });

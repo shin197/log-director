@@ -63,9 +63,9 @@ const CONTEXT_CONTENT: Record<
             key: 'PgUp / PgDn',
             desc: '이전 / 다음 장면(북마크) 이동 (Shift 조합 시 1000개 단위 점프)',
           },
-          { key: 'Ctrl+F', desc: '검색 필터' },
+          { key: 'Ctrl+F', desc: '검색 필터 (regex: 정규식 검색 지원)' },
           { key: 'Ctrl+G', desc: '메시지 번호로 이동' },
-          { key: 'Ctrl+H', desc: '선택한 메시지 치환' },
+          { key: 'Ctrl+H', desc: '선택한 메시지 치환 (.* 정규식 토글 지원)' },
           { key: 'Home / End', desc: '필터 해제 후 맨 처음 / 맨 끝으로 이동' },
           { key: 'Ctrl+Z / Ctrl+Y', desc: '실행 취소 / 다시 하기' },
           { key: 'Del', desc: '삭제' }
@@ -132,7 +132,7 @@ const CONTEXT_CONTENT: Record<
             key: '일괄 스타일 편집',
             desc: '선택된 모든 메시지에 스타일 카드를 일괄 추가하거나 일괄 해제',
           },
-          { key: 'Ctrl+H', desc: '선택 메시지 대사 내부 문자열 찾기/치환 바 토글' },
+          { key: 'Ctrl+H', desc: '선택 메시지 대사 내부 문자열/정규식(.*) 찾기·치환 바 토글' },
           {
             key: 'Enter / 일괄 저장',
             desc: '적용한 내용을 일괄적으로 저장',

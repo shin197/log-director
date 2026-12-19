@@ -968,6 +968,14 @@ code {
   font-size: 13px;
 }
 
+.regex-toggle-btn {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  min-width: 32px;
+  justify-content: center;
+}
+
 /* Collapsible Jump to Line Bar (Ctrl+G) */
 .jump-bar {
   display: flex;

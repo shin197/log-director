@@ -11,11 +11,14 @@ import {
   formatChipToken,
   IS_FLAGS,
   parseQueryToChipsAndText,
+  tokenizeQuery,
   tryParseFilterToken,
   type SearchChip,
   parseFilterValueInput,
   splitSearchTokens,
 } from './query';
+import { tryCompileUserRegex } from './inline';
+import { notifyError } from './Toast';
 
 const HISTORY_STORAGE_KEY = 'log-director:search-history';
 const LEGACY_HISTORY_STORAGE_KEY = 'log-studio:search-history';
@@ -58,6 +61,15 @@ type SuggestionItem =
     query: string;
     icon: string;
     label: string;
+  }
+  | {
+    id: string;
+    section: string;
+    kind: 'invalid-regex';
+    pattern: string;
+    icon: string;
+    label: string;
+    syntax: string;
   };
 
 function loadSearchHistory(): string[] {
@@ -522,6 +534,75 @@ export function SearchBar({
       return items;
     }
 
+    // 4-4. regex: 또는 -regex: (정규식 검색)
+    if (lowerToken.startsWith('regex:') || lowerToken.startsWith('-regex:')) {
+      const negative = lowerToken.startsWith('-');
+      const rawSlice = activeToken.slice(negative ? 7 : 6);
+      const pattern = rawSlice.startsWith('"')
+        ? parseFilterValueInput(rawSlice)
+        : rawSlice.replace(/\\"/g, '"').trim();
+      const section = negative ? '제외할 정규식 (-regex:)' : '정규식 검색 (regex:)';
+
+      if (pattern) {
+        const compiled = tryCompileUserRegex(pattern);
+        if (compiled) {
+          const matchCount = blocks.filter(
+            (b) =>
+              compiled.test(b.text) ||
+              (Boolean(b.diceResult) && compiled.test(b.diceResult)),
+          ).length;
+          items.push({
+            id: `regex-custom-${negative ? 'neg' : 'pos'}-${pattern}`,
+            section,
+            kind: 'chip',
+            chip: { key: 'regex', value: pattern, negative },
+            icon: negative ? '-.*' : '.*',
+            label: `/${pattern}/ 정규식 ${negative ? '제외' : '검색'}`,
+            syntax: `${negative ? '-' : ''}regex:${pattern}`,
+            meta: `${matchCount}건`,
+          });
+        } else {
+          items.push({
+            id: `regex-invalid-${pattern}`,
+            section,
+            kind: 'invalid-regex',
+            pattern,
+            icon: '⚠️',
+            label: `유효하지 않은 정규식: ${pattern}`,
+            syntax: '문법 확인 필요',
+          });
+        }
+      }
+
+      const regexPresets: { pattern: string; label: string }[] = [
+        { pattern: '[^.!?…"]"$', label: '문장부호 없이 큰따옴표로 끝나는 대사' },
+        { pattern: '^".*"$', label: '큰따옴표로 시작하고 끝나는 대사' },
+        { pattern: '^\\(.*\\)$', label: '소괄호로만 이루어진 대사' },
+        { pattern: '\\.{3,}', label: '마침표 3개 이상 말줄임표(...)' },
+        { pattern: '\\d+', label: '숫자가 포함된 메시지' },
+      ];
+      for (const preset of regexPresets) {
+        if (
+          !pattern ||
+          (preset.pattern !== pattern &&
+            (preset.pattern.toLowerCase().includes(pattern.toLowerCase()) ||
+              preset.label.includes(pattern)))
+        ) {
+          items.push({
+            id: `regex-preset-${negative ? 'neg' : 'pos'}-${preset.pattern}`,
+            section,
+            kind: 'chip',
+            chip: { key: 'regex', value: preset.pattern, negative },
+            icon: negative ? '-.*' : '.*',
+            label: preset.label,
+            syntax: `${negative ? '-' : ''}regex:${preset.pattern}`,
+            meta: '예시',
+          });
+        }
+      }
+      return items;
+    }
+
     // 5. 제외 조건 (-)
     if (lowerToken.startsWith('-')) {
       const sub = parseFilterValueInput(activeToken.slice(1)).trim();
@@ -580,6 +661,12 @@ export function SearchBar({
             icon: '-🎨',
             label: '특정 스타일 제외',
             description: '해당 스타일이 적용되지 않은 메시지',
+          },
+          {
+            prefix: '-regex:',
+            icon: '-.*',
+            label: '특정 정규식 제외',
+            description: '정규식 패턴과 일치하지 않는 메시지',
           },
         ];
 
@@ -651,6 +738,13 @@ export function SearchBar({
           keywords: ['style', 'theme', '스타일', '테마'],
         },
         {
+          prefix: 'regex:',
+          icon: '.*',
+          label: '정규식 검색',
+          description: '정규표현식 패턴으로 본문·판정 필터링 (/패턴/플래그 지원)',
+          keywords: ['regex', 'regexp', '정규식', '정규표현식', '패턴'],
+        },
+        {
           prefix: '-',
           icon: '🚫',
           label: '제외 조건',
@@ -668,9 +762,15 @@ export function SearchBar({
 
     // 사용자가 일반 단어를 입력 중일 때:
     // 키워드 프리픽스('from', 'in', 'dice', 'is')와 정확히 시작 일치하지 않으면 일반 텍스트 검색을 첫 항목으로 제공
-    const isTypingPrefixKeyword = ['from', 'in', 'dice', 'is', 'scene', 'style'].some((k) =>
-      k.startsWith(lowerToken),
-    );
+    const isTypingPrefixKeyword = [
+      'from',
+      'in',
+      'dice',
+      'is',
+      'scene',
+      'style',
+      'regex',
+    ].some((k) => k.startsWith(lowerToken));
     if (activeToken && !isTypingPrefixKeyword) {
       items.push({
         id: `text-commit-${activeToken}`,
@@ -788,7 +888,7 @@ export function SearchBar({
     }
 
     return items;
-  }, [activeToken, speakerCandidates, channels, sceneRanges, styleCards, history]);
+  }, [activeToken, blocks, speakerCandidates, channels, sceneRanges, styleCards, history]);
 
   const safeIndex = suggestions.length
     ? Math.min(activeIndex, suggestions.length - 1)
@@ -837,6 +937,12 @@ export function SearchBar({
       recordHistory(item.query);
       setDropdownOpen(false);
       inputRef.current?.focus();
+      return;
+    }
+
+    if (item.kind === 'invalid-regex') {
+      notifyError(`잘못된 정규식입니다: ${item.pattern}`);
+      inputRef.current?.focus();
     }
   }
 
@@ -858,7 +964,8 @@ export function SearchBar({
         const addedChips: SearchChip[] = [];
         const keptTokens: string[] = [];
         for (const tok of tokens) {
-          const parsed = tryParseFilterToken(tok.raw);
+          const normalizedTok = tokenizeQuery(tok.raw).tokens[0] ?? tok.raw;
+          const parsed = tryParseFilterToken(normalizedTok);
           if (parsed) {
             addedChips.push({
               id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1022,7 +1129,8 @@ export function SearchBar({
               e.preventDefault();
               e.stopPropagation();
               // 만약 사용자가 완성된 필터 토큰(예: from:제타)을 직접 입력하고 Enter/Tab을 누른 경우
-              const directChip = tryParseFilterToken(activeToken);
+              const normalizedActive = tokenizeQuery(activeToken).tokens[0] ?? activeToken;
+              const directChip = tryParseFilterToken(normalizedActive);
               const chosen = suggestions[safeIndex];
               if (chosen) {
                 applySuggestion(chosen);

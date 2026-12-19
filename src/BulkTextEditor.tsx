@@ -11,8 +11,10 @@ export function BulkTextEditor({
   replaceOpen,
   replaceFind,
   replaceTo,
+  replaceRegex = false,
   replaceMatchCount,
   onToggleReplace,
+  onToggleReplaceRegex,
   onCloseReplace,
   onChangeReplaceFind,
   onChangeReplaceTo,
@@ -28,8 +30,10 @@ export function BulkTextEditor({
   replaceOpen: boolean;
   replaceFind: string;
   replaceTo: string;
+  replaceRegex?: boolean;
   replaceMatchCount: number;
   onToggleReplace: () => void;
+  onToggleReplaceRegex?: () => void;
   onCloseReplace: () => void;
   onChangeReplaceFind: (v: string) => void;
   onChangeReplaceTo: (v: string) => void;
@@ -93,18 +97,30 @@ export function BulkTextEditor({
             <>
               <input
                 ref={replaceFindRef}
-                aria-label="대사 내부에서 찾을 문자열"
-                placeholder="대사 내 찾을 문자열"
+                aria-label={replaceRegex ? '대사 내부에서 찾을 정규식' : '대사 내부에서 찾을 문자열'}
+                placeholder={replaceRegex ? '찾을 정규식 (예: ([^.!?])"$)' : '대사 내 찾을 문자열'}
                 value={replaceFind}
                 onChange={(e) => onChangeReplaceFind(e.target.value)}
                 onKeyDown={(e) => {
                   handleGlobalShortcuts(e);
                 }}
               />
+              {onToggleReplaceRegex && (
+                <button
+                  type="button"
+                  className="compact-btn regex-toggle-btn"
+                  aria-pressed={replaceRegex}
+                  aria-label="정규식 사용"
+                  title="정규식 사용 ($1, $2 캡처 그룹 · \n 줄바꿈 · /패턴/플래그 지원)"
+                  onClick={onToggleReplaceRegex}
+                >
+                  .*
+                </button>
+              )}
               <span className="replace-arrow">→</span>
               <input
                 aria-label="대사 내부에서 바꿀 문자열"
-                placeholder="바꿀 문자열"
+                placeholder={replaceRegex ? '바꿀 문자열 ($1, \\n 사용 가능)' : '바꿀 문자열'}
                 value={replaceTo}
                 onChange={(e) => onChangeReplaceTo(e.target.value)}
                 onKeyDown={(e) => {
@@ -136,7 +152,7 @@ export function BulkTextEditor({
           ) : (
             <div className="bulk-replace-summary">
               <span>
-                치환 적용 중: <code>{replaceFind}</code> →{' '}
+                {replaceRegex ? '정규식 치환 적용 중' : '치환 적용 중'}: <code>{replaceFind}</code> →{' '}
                 <code>{replaceTo || '(삭제)'}</code> ({replaceMatchCount}건)
               </span>
               <button

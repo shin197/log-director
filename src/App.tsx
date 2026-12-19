@@ -1,4 +1,9 @@
-import {inlineCss, motionCss} from './inline';
+import {
+  compileUserRegex,
+  hasReplaceMatch,
+  inlineCss,
+  motionCss,
+} from './inline';
 import {
   navigateMessages,
   moveSelectedMessages,
@@ -115,6 +120,7 @@ function App() {
   const searchInput = useRef<HTMLInputElement>(null);
   const [find, setFind] = useState('');
   const [to, setTo] = useState('');
+  const [replaceRegex, setReplaceRegex] = useState(false);
   const [notice, setNotice] = useState(
     '로그를 열거나 하단 입력창에서 메시지를 추가하세요.',
   );
@@ -828,6 +834,14 @@ function App() {
 
   function saveBulkEdit() {
     if (!bulkEdit) return;
+    if (bulkEdit.replaceRegex && bulkEdit.replaceFind) {
+      try {
+        compileUserRegex(bulkEdit.replaceFind, { global: true });
+      } catch (err) {
+        notifyError(err instanceof Error ? err.message : String(err));
+        return;
+      }
+    }
     const count = bulkEdit.selectedIds.size;
     commit(applyBulkEditToProject(p, bulkEdit));
     setBulkEdit(null);
@@ -1435,7 +1449,9 @@ function App() {
     : '';
   const bulkReplaceMatchCount =
     bulkEdit && bulkEdit.replaceFind
-      ? bulkTargetBlocks.filter((b) => b.text.includes(bulkEdit.replaceFind)).length
+      ? bulkTargetBlocks.filter((b) =>
+        hasReplaceMatch(b.text, bulkEdit.replaceFind, Boolean(bulkEdit.replaceRegex)),
+      ).length
       : 0;
 
   const helpContext: HelpContext =
@@ -1860,15 +1876,25 @@ function App() {
             <div className="replace-bar">
               <span className="count-pill">선택 {selected.size}개 대상</span>
               <input
-                aria-label="찾을 문자열"
-                placeholder="찾을 문자열"
+                aria-label={replaceRegex ? '찾을 정규식' : '찾을 문자열'}
+                placeholder={replaceRegex ? '찾을 정규식 (예: ([^.!?])"$)' : '찾을 문자열'}
                 value={find}
                 onChange={(e) => setFind(e.target.value)}
               />
+              <button
+                type="button"
+                className="compact-btn regex-toggle-btn"
+                aria-pressed={replaceRegex}
+                aria-label="정규식 사용"
+                title="정규식 사용 ($1, $2 캡처 그룹 · \n 줄바꿈 · /패턴/플래그 지원)"
+                onClick={() => setReplaceRegex((v) => !v)}
+              >
+                .*
+              </button>
               <span className="replace-arrow">→</span>
               <input
                 aria-label="바꿀 문자열"
-                placeholder="바꿀 문자열"
+                placeholder={replaceRegex ? '바꿀 문자열 ($1, \\n 사용 가능)' : '바꿀 문자열'}
                 value={to}
                 onChange={(e) => setTo(e.target.value)}
               />
@@ -1877,19 +1903,31 @@ function App() {
                 className="primary compact-btn"
                 disabled={!find || !selected.size}
                 onClick={() => {
+                  if (replaceRegex) {
+                    try {
+                      compileUserRegex(find, { global: true });
+                    } catch (err) {
+                      notifyError(err instanceof Error ? err.message : String(err));
+                      return;
+                    }
+                  }
                   const count = p.blocks.filter(
-                    (b) => selected.has(b.id) && b.text.includes(find),
+                    (b) => selected.has(b.id) && hasReplaceMatch(b.text, find, replaceRegex),
                   ).length;
                   if (!count) {
-                    setNotice('선택된 블록에서 일치하는 문자열을 찾지 못했습니다.');
+                    setNotice(
+                      replaceRegex
+                        ? '선택된 블록에서 일치하는 정규식을 찾지 못했습니다.'
+                        : '선택된 블록에서 일치하는 문자열을 찾지 못했습니다.',
+                    );
                     return;
                   }
                   if (
                     confirm(
-                      `${count}개 블록의 본문에서 “${find}” → “${to}”로 모두 치환할까요?`,
+                      `${count}개 블록의 본문에서 ${replaceRegex ? '정규식 ' : ''}“${find}” → “${to}”로 모두 치환할까요?`,
                     )
                   ) {
-                    commit(replaceBlocks(p, selected, find, to));
+                    commit(replaceBlocks(p, selected, find, to, replaceRegex));
                     setNotice(
                       `${count}개 블록 치환 완료. Ctrl+Z로 한 번에 취소할 수 있습니다.`,
                     );

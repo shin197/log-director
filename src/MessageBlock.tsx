@@ -971,6 +971,7 @@ export function MessageBlock({
                       bulkContext.originalRepText,
                       bulkContext.state.replaceFind,
                       bulkContext.state.replaceTo,
+                      Boolean(bulkContext.state.replaceRegex),
                     )}
                     prefix={bulkContext.state.textPrefix}
                     suffix={bulkContext.state.textSuffix}
@@ -984,8 +985,15 @@ export function MessageBlock({
                     replaceOpen={bulkContext.replaceOpen}
                     replaceFind={bulkContext.state.replaceFind}
                     replaceTo={bulkContext.state.replaceTo}
+                    replaceRegex={Boolean(bulkContext.state.replaceRegex)}
                     replaceMatchCount={bulkContext.replaceMatchCount}
                     onToggleReplace={bulkContext.onToggleReplace}
+                    onToggleReplaceRegex={() =>
+                      bulkContext.onChangeState((prev) => ({
+                        ...prev,
+                        replaceRegex: !prev.replaceRegex,
+                      }))
+                    }
                     onCloseReplace={bulkContext.onCloseReplace}
                     onChangeReplaceFind={(replaceFind) =>
                       bulkContext.onChangeState((prev) => ({ ...prev, replaceFind }))

@@ -1,4 +1,4 @@
-import { transformBody } from './inline.ts';
+import { transformBody, tryCompileUserRegex } from './inline.ts';
 import type { Block, Character, Project } from './core.ts';
 import { inheritCharacter } from './characters.ts';
 import { SYSTEM_CHARACTER_ID } from './systemCharacter.ts';
@@ -16,6 +16,7 @@ export type BulkEditState = {
   textSuffix: string;
   replaceFind: string;
   replaceTo: string;
+  replaceRegex?: boolean;
   speakerAction: SpeakerAction;
   color?: string;
   iconUrl?: string;
@@ -97,6 +98,7 @@ export function createBulkEditState(
     textSuffix: '',
     replaceFind: '',
     replaceTo: '',
+    replaceRegex: false,
     speakerAction: null,
     diceMode: 'unchanged',
     diceResult: repBlock.diceResult,
@@ -151,12 +153,25 @@ export function getBulkFaceCharacter(
 /**
  * Applies replace within the original text block and wraps it with prefix/suffix.
  */
-export function applyBulkReplacedText(text: string, find: string, to: string): string {
-  return find ? text.split(find).join(to) : text;
+export function applyBulkReplacedText(
+  text: string,
+  find: string,
+  to: string,
+  useRegex = false,
+): string {
+  if (!find) return text;
+  if (!useRegex) return text.split(find).join(to);
+  if (!tryCompileUserRegex(find, { global: true })) return text;
+  return transformBody({ text }, find, to, '', '', true).text;
 }
 
 export function applyBulkTextTransform(text: string, bulk: BulkEditState): string {
-  const inner = applyBulkReplacedText(text, bulk.replaceFind, bulk.replaceTo);
+  const inner = applyBulkReplacedText(
+    text,
+    bulk.replaceFind,
+    bulk.replaceTo,
+    Boolean(bulk.replaceRegex),
+  );
   return bulk.textPrefix + inner + bulk.textSuffix;
 }
 
@@ -206,7 +221,20 @@ export function applyBulkPatch(block: Block, bulk: BulkEditState): Block {
   }
 
   if (bulk.textPrefix || bulk.textSuffix || bulk.replaceFind) {
-    next = { ...next, ...transformBody(next,bulk.replaceFind,bulk.replaceTo,bulk.textPrefix,bulk.textSuffix) };
+    const useRegex = Boolean(bulk.replaceRegex);
+    const validFind =
+      !useRegex || !bulk.replaceFind || Boolean(tryCompileUserRegex(bulk.replaceFind, { global: true }));
+    next = {
+      ...next,
+      ...transformBody(
+        next,
+        validFind ? bulk.replaceFind : '',
+        bulk.replaceTo,
+        bulk.textPrefix,
+        bulk.textSuffix,
+        useRegex && validFind,
+      ),
+    };
   }
 
   if (bulk.styleOps && Object.keys(bulk.styleOps).length > 0) {

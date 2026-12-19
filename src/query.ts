@@ -1,10 +1,19 @@
 import type { Block, Character, Scene } from './core.ts';
+import { compileUserRegex, tryCompileUserRegex } from './inline.ts';
 import { getNodeType, isSpecialNode } from './nodes.ts';
 import type { StyleCard } from './styles.ts';
 import { SYSTEM_CHARACTER_ID } from './systemCharacter.ts';
 import { computeSceneRanges, type SceneRange } from './scenes.ts';
 
-export type SearchFieldKey = 'from' | 'in' | 'dice' | 'is' | 'scene' | 'style' | 'text';
+export type SearchFieldKey =
+  | 'from'
+  | 'in'
+  | 'dice'
+  | 'is'
+  | 'scene'
+  | 'style'
+  | 'regex'
+  | 'text';
 export type IsFlag =
   | 'dice'
   | 'system'
@@ -78,9 +87,15 @@ function getSpeakerNames(b: Block, characters?: Character[]): string[] {
 }
 
 export function quoteValueIfNeeded(value: string): string {
+  if (!value) return '""';
+  const needsQuote = /\s/.test(value) || value.includes('"') || value.includes('\\');
+  if (!needsQuote) return value;
   const escaped = value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-  if (!escaped) return '""';
-  return /\s/.test(escaped) || escaped.includes('"') ? `"${escaped}"` : escaped;
+  return `"${escaped}"`;
+}
+
+function canOpenTokenQuote(prefix: string): boolean {
+  return prefix === '' || prefix === '-' || prefix.endsWith(':');
 }
 
 export function tokenizeQuery(query: string): { tokens: string[]; openQuote: boolean } {
@@ -92,14 +107,18 @@ export function tokenizeQuery(query: string): { tokens: string[]; openQuote: boo
     const ch = query[i];
     if (ch === '\\' && i + 1 < query.length) {
       const next = query[i + 1];
-      if (next === '"' || next === '\\') {
+      if (next === '"' || (inQuotes && next === '\\')) {
         cur += next;
         i++;
         continue;
       }
     }
     if (ch === '"') {
-      inQuotes = !inQuotes;
+      if (inQuotes) {
+        inQuotes = false;
+      } else if (canOpenTokenQuote(cur)) {
+        inQuotes = true;
+      }
       cur += ch;
     } else if (/\s/.test(ch) && !inQuotes) {
       if (cur) {
@@ -194,13 +213,17 @@ export function splitSearchTokens(
       if (
         ch === '\\' &&
         i + 1 < input.length &&
-        (input[i + 1] === '"' || input[i + 1] === '\\')
+        (input[i + 1] === '"' || (inQuotes && input[i + 1] === '\\'))
       ) {
         i += 2;
         continue;
       }
       if (ch === '"') {
-        inQuotes = !inQuotes;
+        if (inQuotes) {
+          inQuotes = false;
+        } else if (canOpenTokenQuote(input.slice(start, i))) {
+          inQuotes = true;
+        }
         i++;
         continue;
       }
@@ -256,6 +279,8 @@ export function formatChipDisplay(chip: Omit<SearchChip, 'id'>): {
         label: found?.label ?? `is:${chip.value}`,
       };
     }
+    case 'regex':
+      return { icon: `${neg}.*`, label: chip.value };
     case 'text':
       return { icon: chip.negative ? '🚫' : '🔍', label: chip.value };
   }
@@ -279,7 +304,18 @@ export function tryParseFilterToken(rawToken: string): Omit<SearchChip, 'id'> | 
   }
 
   const key = token.slice(0, colon).toLowerCase();
-  const value = unquoteSearchValue(token.slice(colon + 1)).trim();
+  const rawValSlice = token.slice(colon + 1);
+  if (key === 'regex') {
+    const isQuoted =
+      rawValSlice.startsWith('"') &&
+      rawValSlice.endsWith('"') &&
+      rawValSlice.length >= 2;
+    const regexVal = isQuoted ? unquoteSearchValue(rawValSlice) : rawValSlice.trim();
+    if (!regexVal || !tryCompileUserRegex(regexVal)) return null;
+    return { key: 'regex', value: regexVal, negative };
+  }
+
+  const value = unquoteSearchValue(rawValSlice).trim();
   if (!value) return null;
 
   if (
@@ -343,11 +379,32 @@ export function sanitizeLiveQuery(query: string): string {
       continue;
     }
     const key = t.slice(0, colon);
-    const rawVal = unquoteSearchValue(t.slice(colon + 1));
+    const keyLower = key.toLowerCase();
+    const rawValSlice = t.slice(colon + 1);
+    const isQuoted =
+      rawValSlice.startsWith('"') &&
+      rawValSlice.endsWith('"') &&
+      rawValSlice.length >= 2;
+    const rawVal = unquoteSearchValue(rawValSlice);
+    if (keyLower === 'regex') {
+      if (!rawVal || (!isQuoted && !rawVal.trim())) continue;
+      if (!tryCompileUserRegex(rawVal)) continue;
+      formatted.push(`${negative ? '-' : ''}regex:${quoteValueIfNeeded(rawVal)}`);
+      continue;
+    }
     const valLower = rawVal.toLowerCase();
     if (!valLower) continue;
-    if (key === 'is') {
-      const validIs = ['dice', 'system', 'normal', 'unlinked'];
+    if (keyLower === 'is') {
+      const validIs = [
+        'dice',
+        'system',
+        'normal',
+        'unlinked',
+        'node',
+        'image',
+        'divider',
+        'spacer',
+      ];
       if (
         !validIs.includes(valLower) &&
         validIs.some((flag) => flag.startsWith(valLower))
@@ -424,11 +481,13 @@ export function compileQuery(
     if (!token) throw Error('검색어를 입력해주세요.');
 
     const colon = token.indexOf(':');
-    const key = colon < 0 ? 'all' : token.slice(0, colon);
+    const rawKey = colon < 0 ? 'all' : token.slice(0, colon);
+    const key = rawKey === 'all' ? 'all' : rawKey.toLowerCase();
     const rawValue = colon < 0 ? token : token.slice(colon + 1);
-    const value = unquoteSearchValue(rawValue).toLowerCase();
+    const unquoted = unquoteSearchValue(rawValue);
+    const value = unquoted.toLowerCase();
 
-    if (!value) throw Error('검색어를 입력해주세요.');
+    if (!unquoted) throw Error('검색어를 입력해주세요.');
 
     let match: (b: Block) => boolean;
 
@@ -524,8 +583,14 @@ export function compileQuery(
           throw Error(`알 수 없는 is 조건: ${value}`);
         }
         break;
+      case 'regex': {
+        const re = compileUserRegex(unquoted);
+        match = (b) =>
+          re.test(b.text) || (Boolean(b.diceResult) && re.test(b.diceResult));
+        break;
+      }
       default:
-        throw Error(`알 수 없는 검색 필드: ${key}`);
+        throw Error(`알 수 없는 검색 필드: ${rawKey}`);
     }
 
     return (b: Block) => match(b) !== negative;

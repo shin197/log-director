@@ -128,6 +128,127 @@ export function sliceBody(b: Body, start: number, text: string): Body {
   };
 }
 
+export function compileUserRegex(
+  raw: string,
+  options?: { global?: boolean },
+): RegExp {
+  if (!raw) throw new Error('정규식 패턴을 입력해주세요.');
+  let source = raw;
+  let userFlags = '';
+  if (raw.length >= 2 && raw.startsWith('/')) {
+    const lastSlash = raw.lastIndexOf('/');
+    if (lastSlash > 0) {
+      const tail = raw.slice(lastSlash + 1);
+      if (/^[dgimsuvy]*$/.test(tail) && new Set(tail).size === tail.length) {
+        source = raw.slice(1, lastSlash);
+        userFlags = tail;
+      }
+    }
+  }
+  const baseFlags = userFlags.replace(/[gy]/g, '');
+  const flags = options?.global ? `${baseFlags}g` : baseFlags;
+  try {
+    return new RegExp(source, flags);
+  } catch {
+    throw new Error(`잘못된 정규식입니다: ${raw}`);
+  }
+}
+
+export function tryCompileUserRegex(
+  raw: string,
+  options?: { global?: boolean },
+): RegExp | null {
+  if (!raw) return null;
+  try {
+    return compileUserRegex(raw, options);
+  } catch {
+    return null;
+  }
+}
+
+export function hasReplaceMatch(text: string, find: string, useRegex = false): boolean {
+  if (!find) return false;
+  if (!useRegex) return text.includes(find);
+  const re = tryCompileUserRegex(find);
+  return re ? re.test(text) : false;
+}
+
+function expandRegexReplacement(
+  template: string,
+  match: RegExpExecArray,
+  sourceText: string,
+): string {
+  let out = '';
+  const matchStart = match.index ?? 0;
+  const matched = match[0];
+  const captureCount = match.length - 1;
+  for (let i = 0; i < template.length; ) {
+    const ch = template[i];
+    if (ch === '\\' && i + 1 < template.length) {
+      const next = template[i + 1];
+      if (next === '\\') out += '\\';
+      else if (next === 'n') out += '\n';
+      else if (next === 'r') out += '\r';
+      else if (next === 't') out += '\t';
+      else if (next === '$') out += '$';
+      else out += '\\' + next;
+      i += 2;
+      continue;
+    }
+    if (ch === '$' && i + 1 < template.length) {
+      const next = template[i + 1];
+      if (next === '$') {
+        out += '$';
+        i += 2;
+        continue;
+      }
+      if (next === '&') {
+        out += matched;
+        i += 2;
+        continue;
+      }
+      if (next === '`') {
+        out += sourceText.slice(0, matchStart);
+        i += 2;
+        continue;
+      }
+      if (next === "'") {
+        out += sourceText.slice(matchStart + matched.length);
+        i += 2;
+        continue;
+      }
+      if (next === '<' && match.groups) {
+        const close = template.indexOf('>', i + 2);
+        if (close > i + 2) {
+          const name = template.slice(i + 2, close);
+          out += match.groups[name] ?? '';
+          i = close + 1;
+          continue;
+        }
+      }
+      if (/[0-9]/.test(next)) {
+        if (i + 2 < template.length && /[0-9]/.test(template[i + 2])) {
+          const nn = Number(template.slice(i + 1, i + 3));
+          if (nn >= 1 && nn <= captureCount) {
+            out += match[nn] ?? '';
+            i += 3;
+            continue;
+          }
+        }
+        const n = Number(next);
+        if (n >= 1 && n <= captureCount) {
+          out += match[n] ?? '';
+          i += 2;
+          continue;
+        }
+      }
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
 // A replacement inherits only formats covering the entire match.
 export function transformBody(
   b: Body,
@@ -135,31 +256,92 @@ export function transformBody(
   to: string,
   prefix = '',
   suffix = '',
+  useRegex = false,
 ): Body {
-  const text = prefix + (find ? b.text.split(find).join(to) : b.text) + suffix;
-  if (!b.inlineFormats?.length) return { text };
-  const hits: number[] = [];
-  if (find && find !== to) {
-    for (let i = b.text.indexOf(find); i >= 0; i = b.text.indexOf(find, i + find.length))
-      hits.push(i);
+  type EditSpan = {
+    start: number;
+    end: number;
+    cumDeltaBefore: number;
+    cumDeltaAfter: number;
+  };
+  const hasFormats = Boolean(b.inlineFormats?.length);
+  const spans: EditSpan[] = [];
+  let replacedInner = b.text;
+
+  if (find) {
+    if (!useRegex) {
+      replacedInner = b.text.split(find).join(to);
+      if (hasFormats && find !== to) {
+        const delta = to.length - find.length;
+        let cum = 0;
+        for (let i = b.text.indexOf(find); i >= 0; i = b.text.indexOf(find, i + find.length)) {
+          const before = cum;
+          cum += delta;
+          spans.push({
+            start: i,
+            end: i + find.length,
+            cumDeltaBefore: before,
+            cumDeltaAfter: cum,
+          });
+        }
+      }
+    } else {
+      const re = compileUserRegex(find, { global: true });
+      const parts: string[] = [];
+      let cursor = 0;
+      let cum = 0;
+      for (const m of b.text.matchAll(re)) {
+        const start = m.index ?? 0;
+        if (start < cursor) continue;
+        const matched = m[0];
+        const end = start + matched.length;
+        const rep = expandRegexReplacement(to, m, b.text);
+        parts.push(b.text.slice(cursor, start), rep);
+        cursor = end;
+        if (hasFormats && rep !== matched) {
+          const before = cum;
+          cum += rep.length - matched.length;
+          spans.push({
+            start,
+            end,
+            cumDeltaBefore: before,
+            cumDeltaAfter: cum,
+          });
+        }
+      }
+      parts.push(b.text.slice(cursor));
+      replacedInner = parts.join('');
+    }
   }
-  const delta = to.length - find.length;
+
+  const text = prefix + replacedInner + suffix;
+  if (!b.inlineFormats?.length) return { text };
+
   function boundary(pos: number, left: boolean) {
     let lo = 0,
-      hi = hits.length;
+      hi = spans.length;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
-      if (hits[mid] < pos) lo = mid + 1;
+      if (spans[mid].start < pos || (left && spans[mid].end <= pos)) lo = mid + 1;
       else hi = mid;
     }
-    const hit = hits[lo - 1];
-    const partial = hit !== undefined && pos < hit + find.length;
-    const offset = prefix.length + lo * delta;
+    const span = spans[lo - 1];
+    const partial = span !== undefined && pos < span.end;
+    if (partial) {
+      return {
+        partial: true,
+        pos:
+          prefix.length +
+          (left ? span.end + span.cumDeltaAfter : span.start + span.cumDeltaBefore),
+      };
+    }
+    const cumDelta = lo > 0 ? spans[lo - 1].cumDeltaAfter : 0;
     return {
-      partial,
-      pos: offset + (partial ? hit + find.length - (left ? 0 : to.length) : pos),
+      partial: false,
+      pos: prefix.length + pos + cumDelta,
     };
   }
+
   const inlineFormats = b.inlineFormats.flatMap((f) => {
     const a = boundary(f.start, true),
       z = boundary(f.end, false);
