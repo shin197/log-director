@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parse, replaceBlocks } from './core.ts';
+import { parse, replaceBlocks, saveEditedBlock } from './core.ts';
 import {
   clearDividerCustomOverride,
   createNodeBlock,
@@ -3846,6 +3846,27 @@ test('테마 전환은 전역 사용자 설정과 카드를 유지하고 HTML �
   const restored = switchBaseTheme(styles.global, 'ccfolia');
   assert.equal(restored.pageBgColor, '#121212');
   assert.equal(restored.titleColor, '#123456');
+});
+
+test('판정의 마지막 색상 해제 후 저장하고 다시 열어도 이전 색상이 되살아나지 않는다', () => {
+  const color = {type:'color', start:0, end:2, value:'#FF0000'};
+  const p = parse(JSON.stringify({messages:[
+    {speaker:'GM', text:'판정', inlineFormats:[color], diceResult:'성공', diceFormats:[color]},
+    {type:'system', text:'안내', diceResult:'성공', diceFormats:[color]},
+  ]}), 'roll.json');
+  const [original, other] = p.blocks;
+  const draft = {...original};
+  delete draft.diceFormats;
+  const edited = saveEditedBlock(p, draft);
+  assert.equal(edited.blocks[1], other);
+  assert.deepEqual(original.diceFormats, [color]);
+  const saved = parse(JSON.stringify(edited), 'roll.project.json');
+  assert.equal(saved.blocks[0].diceFormats, undefined);
+  assert.deepEqual(saved.blocks[0].inlineFormats, [color]);
+  assert.match(exportLog(saved,'html'), /class="roll-result">성공<\/span>/);
+  const json = JSON.parse(exportLog(saved,'json',{includeFormats:true}));
+  assert.equal('diceFormats' in json.messages[0], false);
+  assert.deepEqual(json.messages[1].diceFormats, [color]);
 });
 
 test('판정 서식은 병합, 분할, 일괄 편집, 프로젝트와 내보내기에서 본문과 독립적이다', () => {

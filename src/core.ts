@@ -381,6 +381,11 @@ export function parse(raw: string, name: string): Project {
     }),
   );
 }
+// A completed draft is a full block. Merging it into the old block would restore cleared fields.
+export function saveEditedBlock(p: Project, draft: Block): Project {
+  return { ...p, blocks: p.blocks.map(b => b.id === draft.id ? draft : b) };
+}
+
 export function replaceBlocks(
   p: Project,
   ids: Set<string>,

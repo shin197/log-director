@@ -86,6 +86,7 @@ import {
   blank,
   parse,
   replaceBlocks,
+  saveEditedBlock,
   type Project,
   type Block,
   type Scene,
@@ -229,8 +230,6 @@ function App() {
     setFuture([]);
     setP(normalized);
   };
-  const edit = (id: string, patch: Partial<Block>) =>
-    commit({ ...p, blocks: p.blocks.map((b) => (b.id === id ? { ...b, ...patch } : b)) });
 
   let queryError = '';
   let predicate: (b: Block) => boolean = () => false;
@@ -2209,7 +2208,7 @@ function App() {
                             if (cutIds) setPasteTarget({ id: b.id, after: true });
                           }}
                           onSplit={(draft, cursor, options) => requestOperation({ kind: 'split', draft, cursor }, options)}
-                          save={(next) => edit(b.id, next)}
+                          save={(next) => commit(saveEditedBlock(p, next))}
                           remove={() => {
                             commit({
                               ...p,
