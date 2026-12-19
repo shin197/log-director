@@ -23,6 +23,7 @@ export type BulkEditState = {
   timestamp?: string;
   diceMode: 'unchanged' | 'remove' | 'set';
   diceResult: string;
+  diceFormats?: Block['diceFormats'];
   styleOps?: Record<string, 'add' | 'remove'>;
 };
 
@@ -99,6 +100,7 @@ export function createBulkEditState(
     speakerAction: null,
     diceMode: 'unchanged',
     diceResult: repBlock.diceResult,
+    diceFormats: repBlock.diceFormats,
   };
 }
 
@@ -169,7 +171,7 @@ export function applyBulkPatch(block: Block, bulk: BulkEditState): Block {
         ...next,
         characterId: null,
         sourceType: 'normal',
-        ...(next.sourceType === 'system' ? { speaker: next.speaker ?? '시스템' } : {}),
+        ...(next.sourceType === 'system' ? { speaker: '' } : {}),
       };
     } else {
       next = {
@@ -196,8 +198,11 @@ export function applyBulkPatch(block: Block, bulk: BulkEditState): Block {
 
   if (bulk.diceMode === 'remove') {
     next = { ...next, diceResult: '' };
+    delete next.diceFormats;
   } else if (bulk.diceMode === 'set') {
     next = { ...next, diceResult: bulk.diceResult };
+    if (bulk.diceFormats?.length) next.diceFormats = bulk.diceFormats;
+    else delete next.diceFormats;
   }
 
   if (bulk.textPrefix || bulk.textSuffix || bulk.replaceFind) {

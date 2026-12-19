@@ -1,3 +1,4 @@
+import { SYSTEM_CHARACTER_ID, systemBadgeText } from './systemCharacter.ts';
 import { inlineCss, motionCss, inlineHtml, inlineMarkdown } from './inline.ts';
 import { defaultDisplay, displayTime } from './presentation.ts';
 import { isSafeImageUrl } from './importFormats.ts';
@@ -41,6 +42,11 @@ const escape = (s: string) =>
   );
 
 const md = (s: string) => s.replace(/([\\`*_{}\[\]<>#!|])/g, '\\$1');
+function markdownRoll(b: Block) {
+  const rich = b.diceFormats?.some(f => ['bold', 'italic', 'strike'].includes(f.type));
+  const text = rich ? inlineMarkdown({ text: b.diceResult, inlineFormats: b.diceFormats }, md) : b.diceResult;
+  return text.split('\n').filter(Boolean).map(line => rich ? line : `\`${line}\``);
+}
 
 export function getRollResultClass(
   diceResult?: string,
@@ -76,6 +82,7 @@ export function exportLog(
   const showSystemChannel = options?.showSystemChannel ?? true;
   const encodeBase64 = options?.encodeBase64 ?? false;
   const charMap = new Map((p.characters ?? []).map((c) => [c.id, c]));
+  const systemBadge = escape(systemBadgeText(charMap.get(SYSTEM_CHARACTER_ID)?.systemBadge));
 
   let targetBlocks = p.blocks;
   if (options?.query?.trim()) {
@@ -182,6 +189,8 @@ export function exportLog(
       };
       if (options?.includeFormats && b.inlineFormats?.length) m.inlineFormats=b.inlineFormats;
       else delete m.inlineFormats;
+      if (options?.includeFormats && b.diceFormats?.length) m.diceFormats = b.diceFormats;
+      else delete m.diceFormats;
       const isSys = m.type === 'system';
       const showCh = isSys
         ? settings.showChannel && showSystemChannel
@@ -274,7 +283,8 @@ export function exportLog(
             ? settings.showChannel && showSystemChannel
             : settings.showChannel;
           const ch = showCh && b.channel ? `[${b.channel}]` : '';
-          const speaker = isSys ? 'system' : (b.speaker ?? '');
+          // TXT reserves the bare header "system". Escape literal names, including escaped ones.
+          const speaker = isSys ? 'system' : (b.speaker ?? '').replace(/^\\*system$/, '\\$&');
           const header =
             [speaker, time ? `(${time})` : '', ch].filter(Boolean).join(' ') + ' :';
           const body = [b.text, b.diceResult].filter(Boolean).join('\n');
@@ -310,12 +320,7 @@ export function exportLog(
                 ? `*[${md(b.channel)}]* `
                 : '';
             const textLines = b.text ? inlineMarkdown(b,md).split('\n') : [''];
-            const diceLines = b.diceResult
-              ? b.diceResult
-                .split('\n')
-                .filter(Boolean)
-                .map((d) => `\`${d}\``)
-              : [];
+            const diceLines = markdownRoll(b);
             const allLines = [...textLines, ...diceLines];
             return allLines
               .map((line, idx) => `> ${idx === 0 ? sysCh : ''}${line}`)
@@ -324,13 +329,7 @@ export function exportLog(
           const time = displayTime(b.timestamp, settings);
           const timePart = time ? ` *(${md(time)})*` : '';
           const chPart = settings.showChannel && b.channel ? ` *[${md(b.channel)}]*` : '';
-          const dicePart = b.diceResult
-            ? b.diceResult
-              .split('\n')
-              .filter(Boolean)
-              .map((d) => `\`${d}\``)
-              .join('\n')
-            : '';
+          const dicePart = markdownRoll(b).join('\n');
           const body = [b.text ? inlineMarkdown(b,md) : '', dicePart].filter(Boolean).join('\n');
           return `**${md(b.speaker ?? '')}**${timePart}${chPart} :\n${body}`;
         })
@@ -351,6 +350,7 @@ export function exportLog(
   };
 
   const globalStyle = p.styles?.global ?? defaultGlobalStyle();
+  const director = globalStyle.baseTheme === 'log-director';
   const resolveStyle = createStyleResolver(
     p.styles,
     p.characters ?? [],
@@ -361,9 +361,18 @@ export function exportLog(
   const toChannelCode = (ch: string) =>
     ch === '메인' ? 'main' : ch === '잡담' ? 'other' : ch;
 
-  const buildRollElement = (diceResult?: string, diceAttr?: string) => {
-    if (!diceResult) return '';
-    return `<span class="roll-result"${diceAttr ? ` style="${escape(diceAttr)}"` : ''}>${escape(diceResult)}</span>`;
+  const buildRollElement = (b: Block, diceAttr: string) => {
+    if (!b.diceResult) return '';
+    const tag = b.diceFormats?.length ? 'div' : 'span';
+    const content = inlineHtml({ text: b.diceResult, inlineFormats: b.diceFormats }, options?.inlineMotion);
+    return `<${tag} class="roll-result"${diceAttr ? ` style="${escape(diceAttr)}"` : ''}>${content}</${tag}>`;
+  };
+  const channelTag = (channel: string) =>
+    channel ? `<span class="channel-name">${director ? escape(channel) : '[' + escape(channel) + ']'}</span>` : '';
+  const timestampTag = (b: Block, createdAt?: unknown) => {
+    const time = displayTime(b.timestamp, settings);
+    const attr = typeof createdAt === 'number' ? ` datetime="${new Date(createdAt).toISOString()}"` : '';
+    return time ? `<time class="timestamp"${attr}>${escape(time)}</time>` : '';
   };
 
   const includeSceneToc = options?.includeSceneToc ?? false;
@@ -588,7 +597,7 @@ export function exportLog(
           ? undefined
           : charMap.get(b.characterId);
       const rawColor = (linkedChar?.color || b.color || '').trim();
-      const color = /^#[0-9a-f]{3,8}$/i.test(rawColor) ? rawColor : '#888888';
+      const color = /^#[0-9a-f]{3,8}$/i.test(rawColor) ? rawColor : director ? '#E6EDF5' : '#888888';
 
       const msgProps = resolveStyle(b);
       const styled = buildMessageStyleObjects(
@@ -614,11 +623,11 @@ export function exportLog(
         const sysCh =
           settings.showChannel && showSystemChannel && b.channel ? b.channel : '';
         const dataCh = sysCh ? ` data-channel="${escape(toChannelCode(sysCh))}"` : '';
-        const headerEl = sysCh
-          ? `<div class="message-header"><span class="channel-name">[${escape(sysCh)}]</span></div>`
-          : '';
+        const headerEl = director
+          ? `<div class="message-header"><span class="system-tag">${systemBadge}</span>${channelTag(sysCh)}${timestampTag(b, source.createdAt)}</div>`
+          : sysCh ? `<div class="message-header">${channelTag(sysCh)}</div>` : '';
         const textEl = `<div class="message-text"${textAttr ? ` style="${escape(textAttr)}"` : ''}>${inlineHtml(b,options?.inlineMotion)}</div>`;
-        const diceEl = buildRollElement(b.diceResult, diceAttr);
+        const diceEl = buildRollElement(b, diceAttr);
         return wrapBlockHtml(
           b.id,
           `<article class="message system"${dataCh}${panelAttr ? ` style="${escape(panelAttr)}"` : ''}>${headerEl}${textEl}${diceEl}</article>`,
@@ -627,7 +636,6 @@ export function exportLog(
 
       const normCh = settings.showChannel && b.channel ? b.channel : '';
       const dataCh = normCh ? ` data-channel="${escape(toChannelCode(normCh))}"` : '';
-      const time = displayTime(b.timestamp, settings);
       const speakerStyleParts = [`--speaker-color:${color}`];
       if (styled.speakerColor) speakerStyleParts.push(`color:${styled.speakerColor}`);
       if (styled.speakerFontSize) speakerStyleParts.push(`font-size:${styled.speakerFontSize}px`);
@@ -639,7 +647,11 @@ export function exportLog(
           : '';
       let avatarEl = '';
       if (!styled.avatarHidden) {
-        if (avatarClass) {
+        if (director && !avatarClass) {
+          const initial = Array.from(b.speaker || '?')[0];
+          const border = rawColor && !msgProps.avatarBorderColor ? 'border-color:' + color + ';' : '';
+          avatarEl = `<span class="avatar avatar-placeholder" aria-hidden="true" style="${escape(border + avatarAttr)}">${escape(initial)}</span>`;
+        } else if (avatarClass) {
           if (styled.avatarShape === 'diamond') {
             const frameAttr = styleObjectToCssString(styled.avatarFrameStyle);
             const innerAttr = styleObjectToCssString(styled.avatarInnerStyle);
@@ -655,14 +667,10 @@ export function exportLog(
           avatarEl = `<span class="avatar-spacer"${spacerSizeAttr} aria-hidden="true"></span>`;
         }
       }
-      const timeDatetime =
-        typeof source.createdAt === 'number'
-          ? ` datetime="${new Date(source.createdAt).toISOString()}"`
-          : '';
-      const timeEl = time ? `<time class="timestamp"${timeDatetime}>${escape(time)}</time>` : '';
-      const chEl = normCh ? `<span class="channel-name">[${escape(normCh)}]</span>` : '';
-      const headerEl = `<div class="message-header"><span class="speaker" style="${speakerStyle}">${escape(b.speaker ?? '')}</span>${timeEl}${chEl}</div>`;
-      const diceEl = buildRollElement(b.diceResult, diceAttr);
+      const timeEl = timestampTag(b, source.createdAt);
+      const chEl = channelTag(normCh);
+      const headerEl = `<div class="message-header"><span class="speaker" style="${speakerStyle}">${escape(b.speaker ?? '')}</span>${director ? chEl + timeEl : timeEl + chEl}</div>`;
+      const diceEl = buildRollElement(b, diceAttr);
       const contentEl = `<div class="message-content">${headerEl}<div class="message-text"${textAttr ? ` style="${escape(textAttr)}"` : ''}>${inlineHtml(b,options?.inlineMotion)}</div>${diceEl}</div>`;
       const noAvatarClass = styled.avatarHidden ? ' no-avatar' : '';
       return wrapBlockHtml(
@@ -677,7 +685,7 @@ export function exportLog(
     .join('');
 
   const pageBg = globalStyle.pageBgColor;
-  const bodyColor = globalStyle.messageDefaults.textColor ?? '#eee';
+  const bodyColor = globalStyle.messageDefaults.textColor ?? (director ? '#E6EDF5' : '#eee');
   const bodyFont = globalStyle.messageDefaults.fontFamily || 'system-ui';
   const systemColor = globalStyle.systemDefaults?.textColor || globalStyle.systemTextColor;
   const systemIndent = globalStyle.messageDefaults.avatarHidden
@@ -687,6 +695,26 @@ export function exportLog(
     globalStyle.messageGap > 0
       ? `display:flex;flex-direction:column;gap:${globalStyle.messageGap}px;`
       : '';
+  const directorCss = director ? `
+body{font-size:13.5px;line-height:1.5;-webkit-font-smoothing:antialiased;padding:14px 16px 24px}
+.message-list{padding:0}
+.log-title{margin:16px 0 8px;line-height:1.3}
+.message:not(.system,.no-avatar,.log-node){grid-template-columns:36px minmax(0,1fr)}
+.message:not(.log-node){padding:9px 12px;border-radius:4px}
+.message.system:not(.log-node){padding:7px 14px;background:rgba(255,255,255,.015);border-left:2px solid #303d4e}
+.message:not(.log-node):hover{background-color:rgba(255,255,255,.025)}
+.avatar{width:36px;height:36px;border-radius:6px;background-color:#1d2530}
+.avatar.is-diamond{background-color:transparent}
+.avatar-placeholder{display:flex;align-items:center;justify-content:center;border:1px solid #303d4e;color:#9aa9bc;font-size:13px;font-weight:600}
+.message-header{align-items:center;gap:7px;margin-bottom:2px}
+.speaker{font-size:13.5px;font-weight:600;overflow-wrap:anywhere}
+.timestamp{font-size:11.5px;font-variant-numeric:tabular-nums}
+.channel-name,.system-tag{background:#1d2530;padding:0 5px;border-radius:3px}
+.channel-name{font-size:11px;color:#9aa9bc}
+.system-tag{overflow-wrap:anywhere;font-size:10.5px;font-weight:600;letter-spacing:.6px;color:${globalStyle.metaColor};border:1px solid #222c38}
+.message-text{font-size:14.5px;line-height:1.55}
+.roll-result{display:block;margin-top:5px;padding:4px 10px;font-size:13.5px;line-height:1.55;color:#9aa9bc;background:rgba(0,0,0,.22);border-left:2px solid rgba(108,212,188,.45);border-radius:0 4px 4px 0}
+` : '';
   const titleStyle = `.log-title,h1{font-size:${globalStyle.titleSize}px;margin:24px 0;color:${globalStyle.titleColor};text-align:${globalStyle.titleAlign}}`;
 
   const totalExportedSections = exportedScenes.reduce(
@@ -729,5 +757,5 @@ export function exportLog(
     ? `.log-node{display:block;grid-template-columns:none}.log-node-image{text-align:center}.node-image-figure{margin:0 auto;display:flex;flex-direction:column;align-items:center;gap:8px}.node-image-img{display:block;max-width:100%;height:auto;border-radius:8px}.node-image-caption{font-size:13px;color:${globalStyle.metaColor};text-align:center;white-space:pre-wrap;overflow-wrap:anywhere}.node-image-missing{padding:16px;border:1px dashed ${globalStyle.dividerColor};border-radius:8px;color:${globalStyle.metaColor};font-size:13px}.log-node-divider{display:flex;flex-direction:column;justify-content:center;border-bottom:0;padding:18px 0}.node-divider-inner{width:100%;display:flex;align-items:center;gap:12px}.node-divider-inner.style-none,.node-divider-inner.style-quote,.node-divider-inner.style-bracket{justify-content:center}.node-divider-inner.style-quote{align-items:flex-start;gap:6px}.node-divider-inner.style-quote .node-divider-label{padding-top:8px}.node-divider-quote-mark{font-family:Georgia,"Times New Roman",serif;font-size:38px;line-height:.85;user-select:none;flex-shrink:0}.node-divider-inner.style-bracket{align-items:stretch;gap:12px}.node-divider-inner.style-bracket .node-divider-label{padding:6px 0;align-self:center}.node-divider-bracket{width:9px;align-self:stretch;flex-shrink:0;box-sizing:border-box;border-top:2px solid currentColor;border-bottom:2px solid currentColor}.node-divider-bracket.is-left{border-left:2px solid currentColor}.node-divider-bracket.is-right{border-right:2px solid currentColor}.node-divider-ornament{font-size:13px;line-height:1;flex-shrink:0;user-select:none}.node-divider-line{flex:1;height:0;min-width:16px}.node-divider-label{font-size:13px;font-weight:600;color:${globalStyle.metaColor};white-space:pre-wrap;overflow-wrap:anywhere;text-align:center;max-width:100%;min-width:0;flex-shrink:1}`
     : '';
 
-  return `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${escape(p.title)}</title><style>:root{color-scheme:dark;color:${bodyColor};background:${pageBg}}*{box-sizing:border-box}body{min-width:280px;margin:0;background:${pageBg};color:${bodyColor};font-family:${bodyFont}}.message-list{${listGapCss}width:100%;max-width:${globalStyle.containerWidth}px;margin:0 auto;padding:0 24px 48px}${titleStyle}.message{display:grid;grid-template-columns:40px minmax(0,1fr);column-gap:12px;padding:16px 0;border-bottom:1px solid ${globalStyle.dividerColor}}.message.no-avatar{grid-template-columns:minmax(0,1fr);column-gap:0}.message.system{display:block;padding-left:${systemIndent}px;color:${systemColor}}.avatar,.avatar-spacer{width:40px;height:40px}.avatar{display:block;background-repeat:no-repeat;background-size:100% 100%}${avatarCss}.avatar.is-diamond{display:inline-flex;align-items:center;justify-content:center;background:transparent;overflow:visible}.avatar-frame.is-diamond{display:flex;align-items:center;justify-content:center;overflow:hidden;box-sizing:border-box;flex-shrink:0}.avatar-inner{display:block;background-repeat:no-repeat;background-size:cover;background-position:center;flex-shrink:0}.message-header{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px}.speaker{color:var(--speaker-color);font-size:14px;font-weight:bold}.timestamp,.edited,.channel-name{color:${globalStyle.metaColor};font-size:12px}.message-text,.roll-result{font-size:${globalStyle.messageDefaults.fontSize ?? 16}px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}.roll-result{display:block}${specialNodeCss}${sceneTocCss}${inlineCss}${options?.inlineMotion===false?'':motionCss}</style></head><body><main class="message-list"><h1 class="log-title">${escape(p.title)}</h1>${sceneTocHtml}${messages}</main></body></html>`;
+  return `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${escape(p.title)}</title><style>:root{color-scheme:dark;color:${bodyColor};background:${pageBg}}*{box-sizing:border-box}body{min-width:280px;margin:0;background:${pageBg};color:${bodyColor};font-family:${bodyFont}}.message-list{${listGapCss}width:100%;max-width:${globalStyle.containerWidth}px;margin:0 auto;padding:0 24px 48px}${titleStyle}.message{display:grid;grid-template-columns:40px minmax(0,1fr);column-gap:12px;padding:16px 0;border-bottom:1px solid ${globalStyle.dividerColor}}.message.no-avatar{grid-template-columns:minmax(0,1fr);column-gap:0}.message.system{display:block;padding-left:${systemIndent}px;color:${systemColor}}.avatar,.avatar-spacer{width:40px;height:40px}.avatar{display:block;background-repeat:no-repeat;background-size:100% 100%}${avatarCss}.avatar.is-diamond{display:inline-flex;align-items:center;justify-content:center;background:transparent;overflow:visible}.avatar-frame.is-diamond{display:flex;align-items:center;justify-content:center;overflow:hidden;box-sizing:border-box;flex-shrink:0}.avatar-inner{display:block;background-repeat:no-repeat;background-size:cover;background-position:center;flex-shrink:0}.message-header{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px}.speaker{color:var(--speaker-color);font-size:14px;font-weight:bold}.timestamp,.edited,.channel-name{color:${globalStyle.metaColor};font-size:12px}.message-text,.roll-result{font-size:${globalStyle.messageDefaults.fontSize ?? 16}px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}.roll-result{display:block}${directorCss}${specialNodeCss}${sceneTocCss}${inlineCss}${options?.inlineMotion===false?'':motionCss}</style></head><body><main class="message-list"><h1 class="log-title">${escape(p.title)}</h1>${sceneTocHtml}${messages}</main></body></html>`;
 }

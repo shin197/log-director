@@ -61,12 +61,16 @@ export function inheritCharacter(b: Block, c: Character): Block {
     sourceType: 'normal',
   };
 }
+export function hasCharacterName(characters: Character[], name: string, exceptId?: string) {
+  return characters.some(c => c.id !== SYSTEM_CHARACTER_ID && c.id !== exceptId && c.name === name);
+}
+
 export function updateCharacter(p: Project, c: Character): Project {
   if (c.id === SYSTEM_CHARACTER_ID)
     throw Error('시스템 캐릭터의 이름·색상·표정은 변경할 수 없습니다.');
   if (
     !c.name.trim() ||
-    (p.characters ?? []).some((x) => x.id !== c.id && x.name === c.name)
+    hasCharacterName(p.characters ?? [], c.name, c.id)
   )
     throw Error('비어 있거나 중복된 이름은 사용할 수 없습니다.');
   if (!/^#[0-9a-f]{6}$/i.test(c.color))
@@ -84,6 +88,15 @@ export function fuzzyName(name: string, query: string) {
   for (const c of name.toLowerCase()) if (c === query.toLowerCase()[i]) i++;
   return i === query.length;
 }
+// The built-in entry is selectable, but never a name-based match.
+export function speakerCandidates(characters: Character[], query: string) {
+  const system = characters.find(c => c.id === SYSTEM_CHARACTER_ID);
+  const normal = characters.filter(c => c.id !== SYSTEM_CHARACTER_ID && fuzzyName(c.name, query));
+  const exact = normal.findIndex(c => c.name === query);
+  if (exact > 0) normal.unshift(...normal.splice(exact, 1));
+  return { system, normal };
+}
+
 export function moveCharacter(
   characters: Character[],
   fromIndex: number,
@@ -92,6 +105,8 @@ export function moveCharacter(
 ): Character[] {
   if (
     fromIndex === targetIndex ||
+    characters[fromIndex]?.id === SYSTEM_CHARACTER_ID ||
+    characters[targetIndex]?.id === SYSTEM_CHARACTER_ID ||
     fromIndex < 0 ||
     targetIndex < 0 ||
     fromIndex >= characters.length ||

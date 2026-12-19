@@ -18,6 +18,7 @@ import { normalizeProjectStyles, type ProjectStyles } from './styles.ts';
 import { getNodeType, normalizeNodeData } from './nodes.ts';
 export type Character = {
   id: string;
+  systemBadge?: string;
   name: string;
   iconUrl: string;
   color: string;
@@ -48,6 +49,7 @@ export type NodeData = {
 };
 export type Block = {
   inlineFormats?: Format[];
+  diceFormats?: Format[];
   characterId?: string | null;
   id: string;
   sourceIndex?: number;
@@ -146,6 +148,7 @@ export function validateLogStudioProject(d: any): Project {
     throw Error('프로젝트 구조를 확인해주세요.');
   const migrated = migrateCharacters({ ...d, format: PROJECT_FORMAT });
   migrated.blocks = migrated.blocks.map((b) => {
+    if (b.diceFormats !== undefined) b = {...b, diceFormats: validFormats({text:b.diceResult, inlineFormats:b.diceFormats})};
     if (b.inlineFormats !== undefined) b = {...b, inlineFormats: validFormats(b)};
     const rawType = (b as { nodeType?: string }).nodeType;
     const nodeType = getNodeType(b);
@@ -359,6 +362,7 @@ export function parse(raw: string, name: string): Project {
       text: m.text,
       ...(Array.isArray(m.inlineFormats) ? {inlineFormats:validFormats(m)} : {}),
       diceResult: m.diceResult ?? '',
+      ...(Array.isArray(m.diceFormats) ? {diceFormats:validFormats({text:m.diceResult ?? '',inlineFormats:m.diceFormats})} : {}),
       color: typeof m.color === 'string' ? m.color : '',
       iconUrl,
       timestamp: typeof m.timestamp === 'string' ? m.timestamp : '',

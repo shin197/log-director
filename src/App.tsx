@@ -54,7 +54,7 @@ import {
 import { SceneSidebar, type SidebarSelectKeys } from './SceneSidebar';
 import { TimelineScrollbarOverlay } from './TimelineScrollbarOverlay';
 import { estimateBlockHeight } from './scrollbarOverview';
-import { SYSTEM_CHARACTER_ID } from './systemCharacter';
+import { SYSTEM_CHARACTER_ID, SYSTEM_LABEL } from './systemCharacter';
 import {
   createSlotFromBlock,
   getQuickSlotNumber,
@@ -691,7 +691,7 @@ function App() {
     const linked = b.characterId
       ? (p.characters ?? []).find((c) => c.id === b.characterId)
       : undefined;
-    const speaker = isSystem ? '시스템' : (linked?.name ?? b.speaker ?? '');
+    const speaker = isSystem ? SYSTEM_LABEL : (linked?.name ?? b.speaker ?? '');
     const characterId = isSystem ? SYSTEM_CHARACTER_ID : (b.characterId ?? null);
     const iconUrl = isSystem ? '' : (b.iconUrl ?? '');
     const channel = b.channel ?? '';
@@ -2004,14 +2004,14 @@ function App() {
                   ? ''
                   : (char.iconUrl || char.faces?.[0]?.iconUrl || '');
                 setEyedrop({
-                  speaker: isSystem ? '시스템' : char.name,
+                  speaker: isSystem ? SYSTEM_LABEL : char.name,
                   characterId: char.id,
                   iconUrl: defaultIcon,
                   color: isSystem ? '' : (char.color ?? ''),
                   key: Date.now() + Math.random(),
                 });
                 setComposerFocusRequest((n) => n + 1);
-                setNotice(`‘${char.name}’ 캐릭터를 입력창에 가져왔습니다.`);
+                setNotice(isSystem ? '시스템 메시지 작성으로 전환했습니다.' : `‘${char.name}’ 캐릭터를 입력창에 가져왔습니다.`);
               }}
             />
 
@@ -2019,7 +2019,7 @@ function App() {
               <div className="log-scroll-wrapper">
                 <div
                   ref={scrollerRef}
-                  className={`log-scroll${applyStylesInEditor ? ' is-styled' : ''}${showScrollbarOverlay ? ' has-custom-scrollbar' : ''}`}
+                  className={`log-scroll${editorGlobalStyle?.baseTheme === 'log-director' ? ' is-director' : applyStylesInEditor ? ' is-styled' : ''}${showScrollbarOverlay ? ' has-custom-scrollbar' : ''}`}
                   style={
                     editorGlobalStyle
                       ? ({
@@ -2040,7 +2040,7 @@ function App() {
                           'system-ui, sans-serif',
                         '--styled-font-size': `${editorGlobalStyle.messageDefaults?.fontSize ?? 16}px`,
                         '--styled-text-color':
-                          editorGlobalStyle.messageDefaults?.textColor || '#eeeeee',
+                          editorGlobalStyle.messageDefaults?.textColor || (editorGlobalStyle.baseTheme === 'log-director' ? '#e6edf5' : '#eeeeee'),
                       } as React.CSSProperties)
                       : undefined
                   }

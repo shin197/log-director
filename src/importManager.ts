@@ -261,7 +261,7 @@ export const mergeImportedLogs = (
       ...c,
       faces: (c.faces ?? []).map((f) => ({ ...f })),
     }))
-    : [systemCharacter()];
+    : [systemCharacter(items[0].project.characters?.find(c => c.id === SYSTEM_CHARACTER_ID)?.systemBadge)];
 
   const charByName = new Map<string, Character>();
   nextCharacters.forEach((c) => {

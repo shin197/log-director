@@ -47,7 +47,10 @@ export type MessageStyleProps = {
   diceAlign?: TextAlignOption;
 };
 
+export type BaseTheme = 'ccfolia' | 'log-director';
+
 export type GlobalStyleConfig = {
+  baseTheme?: BaseTheme;
   pageBgColor: string;
   containerWidth: number;
   messageGap: number;
@@ -94,7 +97,18 @@ export const FONT_FAMILY_PRESETS: { label: string; value: string }[] = [
   { label: '둥근 고딕 (Rounded)', value: '"Pretendard", "Malgun Gothic", sans-serif' },
 ];
 
-export function defaultGlobalStyle(): GlobalStyleConfig {
+export function defaultGlobalStyle(baseTheme: BaseTheme = 'ccfolia'): GlobalStyleConfig {
+  if (baseTheme === 'log-director') {
+    return {
+      ...defaultGlobalStyle(),
+      baseTheme,
+      pageBgColor: '#0F141A',
+      titleColor: '#E6EDF5',
+      metaColor: '#6C7D91',
+      dividerColor: '#222C38',
+      systemTextColor: '#9AA9BC',
+    };
+  }
   return {
     pageBgColor: '#121212',
     containerWidth: 960,
@@ -109,6 +123,17 @@ export function defaultGlobalStyle(): GlobalStyleConfig {
     messageDefaults: {},
     systemDefaults: {},
   };
+}
+
+// Only replace inherited palette values. Card assignments and explicit overrides stay intact.
+export function switchBaseTheme(global: GlobalStyleConfig, theme: BaseTheme): GlobalStyleConfig {
+  const old = defaultGlobalStyle(global.baseTheme);
+  const defaults = defaultGlobalStyle(theme);
+  const next = { ...global, baseTheme: theme };
+  for (const key of ['pageBgColor', 'titleColor', 'metaColor', 'dividerColor', 'systemTextColor'] as const) {
+    if (global[key].toUpperCase() === old[key]) next[key] = defaults[key];
+  }
+  return next;
 }
 
 export function defaultProjectStyles(): ProjectStyles {
@@ -292,8 +317,8 @@ export function normalizeMessageStyleProps(raw: any): MessageStyleProps {
 
 export function normalizeProjectStyles(raw: any): ProjectStyles | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
-  const defGlobal = defaultGlobalStyle();
   const g = raw.global && typeof raw.global === 'object' ? raw.global : {};
+  const defGlobal = defaultGlobalStyle(g.baseTheme === 'log-director' ? 'log-director' : 'ccfolia');
   const rawSystemTextColor =
     typeof g.systemTextColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(g.systemTextColor)
       ? g.systemTextColor.toUpperCase()
@@ -303,6 +328,7 @@ export function normalizeProjectStyles(raw: any): ProjectStyles | undefined {
     systemDefaults.textColor = rawSystemTextColor;
   }
   const global: GlobalStyleConfig = {
+    ...(defGlobal.baseTheme ? {baseTheme: defGlobal.baseTheme} : {}),
     pageBgColor:
       typeof g.pageBgColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(g.pageBgColor)
         ? g.pageBgColor.toUpperCase()

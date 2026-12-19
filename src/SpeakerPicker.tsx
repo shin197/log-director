@@ -1,7 +1,7 @@
-import { SYSTEM_CHARACTER_ID } from './systemCharacter';
+import { SYSTEM_CHARACTER_ID, SYSTEM_LABEL } from './systemCharacter';
 import { useState, useId } from 'react';
 import type { Block, Character } from './core';
-import { fuzzyName, inheritCharacter } from './characters';
+import { speakerCandidates, inheritCharacter } from './characters';
 import { CharacterCard } from './CharacterCard';
 
 export function SpeakerPicker({
@@ -22,13 +22,15 @@ export function SpeakerPicker({
   mixed?: boolean;
 }) {
   const [open, setOpen] = useState(false),
-    [index, setIndex] = useState(0);
+    [index, setIndex] = useState<number | null>(null);
   const id = useId();
   const queryText = mixed ? '' : (draft.speaker ?? '');
-  const matches = characters.filter(
-    (c) => c.id === SYSTEM_CHARACTER_ID || fuzzyName(c.name, queryText),
-  );
-  const current = Math.min(index, matches.length);
+  const { system, normal } = speakerCandidates(characters, queryText);
+  const matches = system ? [...normal, system] : normal;
+  const initial = !mixed && draft.sourceType === 'system' && system
+    ? normal.length
+    : normal.length ? 0 : matches.length;
+  const current = Math.min(index ?? initial, matches.length);
 
   function pick(i: number) {
     if (i === matches.length) {
@@ -80,9 +82,9 @@ export function SpeakerPicker({
           aria-autocomplete="list"
           aria-activedescendant={open ? `${id}-${current}` : undefined}
           value={
-            mixed ? '' : draft.sourceType === 'system' ? '시스템' : (draft.speaker ?? '')
+            mixed ? '' : draft.sourceType === 'system' ? SYSTEM_LABEL : (draft.speaker ?? '')
           }
-          onFocus={() => setOpen(true)}
+          onFocus={() => { setIndex(null); setOpen(true); }}
           onBlur={() => setOpen(false)}
           onChange={(e) => {
             if (onCustomSpeaker) {
@@ -95,10 +97,11 @@ export function SpeakerPicker({
                 sourceType: 'normal',
               });
             }
-            setIndex(0);
+            setIndex(null);
             setOpen(true);
           }}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
               e.preventDefault();
               setOpen(true);
@@ -133,6 +136,7 @@ export function SpeakerPicker({
               onClick={() => pick(i)}
             >
               <CharacterCard
+                system={c.id === SYSTEM_CHARACTER_ID}
                 name={c.name}
                 iconUrl={c.iconUrl || c.faces[0]?.iconUrl || ''}
                 color={c.color}

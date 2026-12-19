@@ -1,4 +1,5 @@
 import { PROJECT_FORMAT, validateLogStudioProject, type Project } from './core.ts';
+import { SYSTEM_CHARACTER_ID } from './systemCharacter.ts';
 
 export const AUTOSAVE_DB_NAME = 'log-director';
 export const AUTOSAVE_DB_VERSION = 1;
@@ -17,6 +18,7 @@ export function isMeaningfulProject(p: Project): boolean {
   if (p.blocks.length > 0) return true;
   if (p.original.length > 0) return true;
   if (p.title.trim() && p.title.trim() !== '새 로그') return true;
+  if (p.characters?.some(c => c.id === SYSTEM_CHARACTER_ID && c.systemBadge)) return true;
   return false;
 }
 

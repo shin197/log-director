@@ -177,9 +177,9 @@ export function parseHtmlLog(
       // 주사위 판정 결과 수집 (span.roll-result 또는 div.roll-result)
       const diceParts = [
         ...inner.matchAll(
-          /<(?:span|div)[^>]*class\s*=\s*(["'])[^"']*\broll-result\b[^"']*\1[^>]*>([\s\S]*?)<\/(?:span|div)>/gi,
+          /<(span|div)[^>]*class\s*=\s*(["'])[^"']*\broll-result\b[^"']*\2[^>]*>([\s\S]*?)<\/\1>/gi,
         ),
-      ].map((m) => decodeHtml(m[2]).trim());
+      ].map((m) => decodeHtml(m[3].replace(/<rt>[^<]*<\/rt>/gi, '')).trim());
 
       const text = textParts.join('\n');
       const diceResult = diceParts.filter(Boolean).join('\n');
@@ -490,6 +490,7 @@ export function parseTxtLog(
     const timestamp = header[2]?.trim() ?? '';
     const channel = header[3]?.trim() ?? '';
     const isSystem = rawSpeaker === 'system';
+    const speaker = rawSpeaker.replace(/^\\(?=\\*system$)/, '');
 
     i++;
     const bodyLines: string[] = [];
@@ -515,7 +516,7 @@ export function parseTxtLog(
     blocks.push({
       id: crypto.randomUUID(),
       sourceIndex: blocks.length,
-      ...(isSystem ? {} : { speaker: rawSpeaker }),
+      ...(isSystem ? {} : { speaker }),
       text: textLines.join('\n'),
       diceResult: diceLines.join('\n'),
       color: '',

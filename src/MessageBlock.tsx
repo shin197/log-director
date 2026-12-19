@@ -1,5 +1,6 @@
+import { systemBadgeText } from './systemCharacter';
 import { RichEditor,type RichHandle } from './RichEditor';
-import {inlineHtml} from './inline';
+import {inlineHtml, type Body} from './inline';
 import { FacePicker } from './FacePicker';
 import { ImageUrlInput } from './ImageUrlInput';
 import { SpeakerPicker } from './SpeakerPicker';
@@ -212,6 +213,7 @@ export function MessageBlock({
       ...draft,
       diceResult: draftNodeType === 'message' && dice ? draft.diceResult : '',
     };
+    if (!nextBlock.diceResult || !nextBlock.diceFormats?.length) delete nextBlock.diceFormats;
     if (draftNodeType !== 'message') {
       nextBlock.nodeType = draftNodeType;
       nextBlock.nodeData = normalizeNodeData(draftNodeType, draft.nodeData);
@@ -297,15 +299,13 @@ export function MessageBlock({
   };
 
   const diceValue = isBulk ? bulkContext.state.diceResult : draft.diceResult;
-  const setDiceValue = (nextDice: string) => {
+  const diceFormats = isBulk ? bulkContext.state.diceFormats : draft.diceFormats;
+  const setDiceValue = ({ text, inlineFormats }: Body) => {
+    const patch = { diceResult: text, diceFormats: inlineFormats };
     if (bulkContext) {
-      bulkContext.onChangeState((prev) => ({
-        ...prev,
-        diceMode: 'set',
-        diceResult: nextDice,
-      }));
+      bulkContext.onChangeState(prev => ({ ...prev, ...patch, diceMode: 'set' }));
     } else {
-      setDraft({ ...draft, diceResult: nextDice });
+      setDraft(prev => ({ ...prev, ...patch }));
     }
   };
 
@@ -585,7 +585,7 @@ export function MessageBlock({
         editing ? finish() : setEditing(true);
       }}
       tabIndex={0}
-      aria-label={specialNode ? getNodeSummaryLabel(b) : `${b.speaker || '시스템'} 메시지`}
+      aria-label={specialNode ? getNodeSummaryLabel(b) : isSystem ? '시스템 메시지' : `화자 ${b.speaker || '미지정'} 메시지`}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
         if (bulkDisabled) return;
@@ -1008,30 +1008,14 @@ export function MessageBlock({
                 )}
 
                 {showDiceEditor && (
-                  <textarea
-                    className="dice-textarea"
-                    aria-label="주사위 판정"
-                    placeholder={
-                      isBulk ? '모든 선택 메시지에 적용할 주사위 판정…' : '주사위 판정 결과…'
-                    }
-                    rows={Math.max(1, Math.min(6, (diceValue || '').split('\n').length))}
-                    value={diceValue}
-                    onChange={(e) => setDiceValue(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (
-                        handleWrapKeyDown(
-                          e,
-                          diceValue,
-                          setDiceValue,
-                          display.autoWrapQuotes ?? true,
-                        )
-                      )
-                        return;
-                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                        e.preventDefault();
-                        finish();
-                      }
-                    }}
+                  <RichEditor
+                    className="dice-editor"
+                    label="주사위 판정"
+                    placeholder={isBulk ? '모든 선택 메시지에 적용할 주사위 판정…' : '주사위 판정 결과…'}
+                    value={{ text: diceValue, inlineFormats: diceFormats }}
+                    onChange={setDiceValue}
+                    wrap={display.autoWrapQuotes}
+                    submit={finish}
                   />
                 )}
               </>
@@ -1069,6 +1053,7 @@ export function MessageBlock({
                             ...prev,
                             diceMode: 'remove',
                             diceResult: '',
+                            diceFormats: undefined,
                           }));
                         } else {
                           bulkContext.onChangeState((prev) => ({
@@ -1092,6 +1077,7 @@ export function MessageBlock({
                               ...prev,
                               diceMode: 'remove',
                               diceResult: '',
+                              diceFormats: undefined,
                             }))
                           }
                         >
@@ -1498,7 +1484,7 @@ export function MessageBlock({
                   )}
                 </span>
               )}
-              {isSystem && <span className="system-tag">SYSTEM</span>}
+              {isSystem && <span className="system-tag">{systemBadgeText(faceCharacter?.systemBadge)}</span>}
               {display.showChannel && b.channel && (
                 <span className="channel-tag">{b.channel}</span>
               )}
@@ -1514,7 +1500,9 @@ export function MessageBlock({
             </div>
             {b.diceResult && (
               <div className="roll-result" style={resolvedVisualStyle?.diceStyle}>
-                {b.diceResult}
+                {b.diceFormats?.length
+                  ? <span dangerouslySetInnerHTML={{ __html: inlineHtml({ text: b.diceResult, inlineFormats: b.diceFormats }) }} />
+                  : b.diceResult}
               </div>
             )}
           </div>

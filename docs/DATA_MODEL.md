@@ -32,7 +32,13 @@ Character는 `{id,name,iconUrl,color,faces:[{name,iconUrl}]}`입니다. 색상�
 
 메시지는 캐릭터 ID와 함께 표시 이름·색상·이미지 값을 저장합니다. 캐릭터 이름·색상 변경은 ID가 일치하는 블록에 동기화합니다. 메시지 이미지는 개별 표정을 유지합니다. 캐릭터 기본 표정 변경은 기존 모든 메시지의 표정을 교체하지 않습니다. 표정 URL 수정은 해당 캐릭터에서 이전 URL을 사용하는 메시지에 반영합니다.
 
+## 기본 테마
+
+`styles.global.baseTheme`은 `ccfolia` 또는 `log-director`입니다. 생략하면 코코포리아를 사용합니다. 프로젝트와 스타일 설정 파일 모두 기존 버전 1을 유지합니다.
+
 ## 인라인 서식
+
+선택 속성 `diceFormats`는 `inlineFormats`와 같은 구조를 사용하며 범위는 `diceResult`의 UTF-16 위치를 기준으로 합니다. 완성 로그 JSON에서는 두 속성 모두 서식 포함 옵션을 따릅니다.
 
 일반·시스템 메시지의 선택 필드 `inlineFormats`는 `{type, start, end, value?}` 배열입니다. `text`의 UTF-16 위치로 시작 포함, 끝 제외 범위를 기록합니다. 색상과 형광펜은 #RRGGBB, 루비는 읽는 글자를 value에 저장합니다. HTML 문자열은 저장하지 않습니다. 버전 1의 기존 파일에서 필드가 없으면 일반 텍스트로 처리합니다.
 
@@ -41,7 +47,9 @@ Character는 `{id,name,iconUrl,color,faces:[{name,iconUrl}]}`입니다. 색상�
 ## 시스템
 
 - 고정 ID: `builtin:system`.
-- 목록 표시용 이름은 시스템이며 내부 고정 색상만 사용합니다.
+- 내장 항목의 선택 속성 `systemBadge`에 표시 문구를 저장합니다. 기본값은 `SYSTEM`이며 빈 값이나 기본값은 생략합니다. 화자 이름과 완성 로그 JSON에는 사용하지 않습니다.
+- 표시 이름은 ‘시스템 메시지’입니다. 내장 항목의 ID는 유지하며 일반 캐릭터 이름의 중복 검사와 화자 이름 자동 연결에서 제외합니다.
+- TXT에서 실제 시스템 메시지의 헤더는 `system`입니다. 일반 화자 이름이 `system`이거나 그 앞에 역슬래시만 붙은 경우 역슬래시를 하나 추가하고, 가져올 때 하나를 제거합니다.
 - 메시지는 characterId가 고정 ID, sourceType이 system입니다.
 - speaker는 **키 자체가 없어야 합니다**. null을 새로 저장하지 않습니다.
 - 화면에서 이름·이미지 숨김. JSON 출력에서도 speaker/color/iconUrl 제거.

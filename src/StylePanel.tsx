@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Block, Project } from './core';
+import { SYSTEM_CHARACTER_ID, systemBadgeText } from './systemCharacter';
 import { collectChannels } from './channels';
 import { ColorInput } from './ColorInput';
 import { isSafeImageUrl } from './importFormats';
@@ -17,6 +18,7 @@ import {
   createStyleCard,
   createStyleResolver,
   defaultGlobalStyle,
+  switchBaseTheme,
   defaultProjectStyles,
   duplicateStyleCard,
   FONT_FAMILY_PRESETS,
@@ -383,11 +385,13 @@ function AlignButtonGroup({
 }
 
 function SampleMessagePreview({
+  systemBadge,
   globalStyle,
   styleProps,
   sampleBlock,
   caption,
 }: {
+  systemBadge: string;
   globalStyle: GlobalStyleConfig;
   styleProps: MessageStyleProps;
   sampleBlock?: Block;
@@ -423,12 +427,14 @@ function SampleMessagePreview({
   const metaParts = [sampleBlock?.timestamp || '오후 09:15', `[${channelName}]`].filter(
     Boolean,
   );
-  const systemIndent = globalStyle.messageDefaults?.avatarHidden
+  const director = globalStyle.baseTheme === 'log-director';
+  const systemIndent = director ? 14 : globalStyle.messageDefaults?.avatarHidden
     ? 0
     : (globalStyle.messageDefaults?.avatarSize ?? 40) + 12;
 
   return (
     <div
+      data-theme={globalStyle.baseTheme}
       className="style-sample-preview"
       style={{
         backgroundColor: globalStyle.pageBgColor,
@@ -482,13 +488,13 @@ function SampleMessagePreview({
               </span>
             )}
             <span className="style-sample-meta" style={{ color: globalStyle.metaColor }}>
-              {isSampleSystem ? `[${channelName}]` : metaParts.join(' · ')}
+              {director ? <>{isSampleSystem && <span className="system-tag">{systemBadge}</span>} <span className="channel-tag">{channelName}</span> {metaParts[0]}</> : isSampleSystem ? `[${channelName}]` : metaParts.join(' · ')}
             </span>
           </div>
           <div
             className="style-sample-text"
             style={{
-              fontSize: effectiveProps.fontSize ? `${effectiveProps.fontSize}px` : '16px',
+              fontSize: effectiveProps.fontSize ? `${effectiveProps.fontSize}px` : director ? '14.5px' : '16px',
               ...styled.textStyle,
             }}
           >
@@ -498,7 +504,7 @@ function SampleMessagePreview({
             <div
               className="style-sample-dice"
               style={{
-                fontSize: effectiveProps.fontSize
+                fontSize: director ? '13.5px' : effectiveProps.fontSize
                   ? `${effectiveProps.fontSize}px`
                   : '16px',
                 ...styled.diceStyle,
@@ -514,9 +520,11 @@ function SampleMessagePreview({
 }
 
 function GlobalStylePreview({
+  systemBadge,
   globalStyle,
   projectTitle,
 }: {
+  systemBadge: string;
   globalStyle: GlobalStyleConfig;
   projectTitle: string;
 }) {
@@ -527,16 +535,18 @@ function GlobalStylePreview({
   );
   const sysEffective = resolveSystemBaseStyle(globalStyle);
   const sysStyled = buildMessageStyleObjects(sysEffective, globalStyle.dividerColor);
-  const systemIndent = normalStyled.avatarHidden
+  const director = globalStyle.baseTheme === 'log-director';
+  const systemIndent = director ? 14 : normalStyled.avatarHidden
     ? 0
     : (globalStyle.messageDefaults?.avatarSize ?? 40) + 12;
 
   return (
     <div
+      data-theme={globalStyle.baseTheme}
       className="style-sample-preview style-global-preview"
       style={{
         backgroundColor: globalStyle.pageBgColor,
-        color: globalStyle.messageDefaults.textColor || '#EEEEEE',
+        color: globalStyle.messageDefaults.textColor || (director ? '#E6EDF5' : '#EEEEEE'),
         fontFamily: globalStyle.messageDefaults.fontFamily || 'system-ui, sans-serif',
       }}
     >
@@ -587,7 +597,7 @@ function GlobalStylePreview({
                 로그 디렉터
               </span>
               <span className="style-sample-meta" style={{ color: globalStyle.metaColor }}>
-                오후 09:15 [메인]
+                {director ? <><span className="channel-tag">메인</span> 오후 09:15</> : '오후 09:15 [메인]'}
               </span>
             </div>
             <div
@@ -595,7 +605,7 @@ function GlobalStylePreview({
               style={{
                 fontSize: globalStyle.messageDefaults.fontSize
                   ? `${globalStyle.messageDefaults.fontSize}px`
-                  : '16px',
+                  : director ? '14.5px' : '16px',
                 ...normalStyled.textStyle,
               }}
             >
@@ -604,7 +614,7 @@ function GlobalStylePreview({
             <div
               className="style-sample-dice"
               style={{
-                fontSize: globalStyle.messageDefaults.fontSize
+                fontSize: director ? '13.5px' : globalStyle.messageDefaults.fontSize
                   ? `${globalStyle.messageDefaults.fontSize}px`
                   : '16px',
                 ...normalStyled.diceStyle,
@@ -634,13 +644,13 @@ function GlobalStylePreview({
           <div className="style-sample-body">
             <div className="style-sample-header">
               <span className="style-sample-meta" style={{ color: globalStyle.metaColor }}>
-                [메인]
+                {director ? <><span className="system-tag">{systemBadge}</span> <span className="channel-tag">메인</span></> : '[메인]'}
               </span>
             </div>
             <div
               className="style-sample-text"
               style={{
-                fontSize: sysEffective.fontSize ? `${sysEffective.fontSize}px` : '16px',
+                fontSize: sysEffective.fontSize ? `${sysEffective.fontSize}px` : director ? '14.5px' : '16px',
                 ...sysStyled.textStyle,
               }}
             >
@@ -1184,6 +1194,7 @@ export function StylePanel({
   commit: (p: Project) => void;
 }) {
   const styles = p.styles ?? defaultProjectStyles();
+  const systemBadge = systemBadgeText(p.characters?.find(c => c.id === SYSTEM_CHARACTER_ID)?.systemBadge);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [globalDraft, setGlobalDraft] = useState<GlobalStyleConfig | null>(null);
   const [cardDraft, setCardDraft] = useState<StyleCard | null>(null);
@@ -1273,7 +1284,7 @@ export function StylePanel({
     if (!globalDraft) return;
     const synced: GlobalStyleConfig = {
       ...globalDraft,
-      systemTextColor: globalDraft.systemDefaults.textColor ?? '#888888',
+      systemTextColor: globalDraft.systemDefaults.textColor ?? defaultGlobalStyle(globalDraft.baseTheme).systemTextColor,
     };
     commit({
       ...p,
@@ -1437,7 +1448,7 @@ export function StylePanel({
               <span className="style-card-caret">{isGlobalOpen ? '▾' : '▸'}</span>
               {/* <span className="style-badge global-badge">전역 스타일</span> */}
               <strong className="style-card-title">
-                전역 스타일
+                전역 스타일 · {(globalDraft ?? styles.global).baseTheme === 'log-director' ? '로그 디렉터' : '코코포리아'}
               </strong>
             </button>
             <div className="style-card-actions">
@@ -1447,14 +1458,24 @@ export function StylePanel({
 
           {!isGlobalOpen && (
             <div className="style-card-collapsed-preview">
-              <GlobalStylePreview globalStyle={styles.global} projectTitle={p.title} />
+              <GlobalStylePreview systemBadge={systemBadge} globalStyle={styles.global} projectTitle={p.title} />
             </div>
           )}
 
           {isGlobalOpen && globalDraft && (
             <div className="style-card-body">
               <div className="style-card-preview-scope">
-                <GlobalStylePreview globalStyle={globalDraft} projectTitle={p.title} />
+                <div className="base-theme-picker" role="group" aria-label="기본 테마">
+                  {(['ccfolia', 'log-director'] as const).map(theme => (
+                    <button key={theme} type="button"
+                      aria-pressed={(globalDraft.baseTheme ?? 'ccfolia') === theme}
+                      onClick={() => changeGlobalDraft(switchBaseTheme(globalDraft, theme))}>
+                      <strong>{theme === 'ccfolia' ? '코코포리아' : '로그 디렉터'}</strong>
+                      <small>{theme === 'ccfolia' ? '기본 채팅 로그' : '편집 화면과 같은 디자인'}</small>
+                    </button>
+                  ))}
+                </div>
+                <GlobalStylePreview systemBadge={systemBadge} globalStyle={globalDraft} projectTitle={p.title} />
 
                 {/* 1) 문서 페이지 영역 스타일 */}
                 <div className="style-props-group">
@@ -1647,9 +1668,9 @@ export function StylePanel({
                 <button
                   type="button"
                   className="ghost compact-btn"
-                  title="전역 스타일 초안을 코코포리아 기본값으로 초기화"
+                  title="선택한 테마의 전역 기본값으로 초기화"
                   onClick={() => {
-                    setGlobalDraft(defaultGlobalStyle());
+                    setGlobalDraft(defaultGlobalStyle(globalDraft.baseTheme));
                     setDirty(true);
                   }}
                 >
@@ -1955,6 +1976,7 @@ export function StylePanel({
                   {!isOpen && (
                     <div className="style-card-collapsed-preview">
                       <SampleMessagePreview
+                        systemBadge={systemBadge}
                         globalStyle={styles.global}
                         styleProps={card.props}
                         sampleBlock={previewSampleBlock}
@@ -1967,6 +1989,7 @@ export function StylePanel({
                       <div className="style-card-preview-scope">
                         {/* 1) 미리보기 (상단 바 바로 아래) */}
                         <SampleMessagePreview
+                          systemBadge={systemBadge}
                           globalStyle={styles.global}
                           styleProps={cardDraft.props}
                           sampleBlock={previewSampleBlock}

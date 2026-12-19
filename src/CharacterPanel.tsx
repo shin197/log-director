@@ -1,12 +1,12 @@
-import { SYSTEM_CHARACTER_ID } from './systemCharacter';
+import { DEFAULT_SYSTEM_BADGE, SYSTEM_CHARACTER_ID, systemBadgeText, updateSystemBadge } from './systemCharacter';
 import { notifyError } from './Toast';
 import { useState, useRef, useEffect } from 'react';
 import type { Project, Character } from './core';
-import { moveCharacter, updateCharacter } from './characters';
+import { hasCharacterName, moveCharacter, updateCharacter } from './characters';
 import { parseClipboardCharacter, imageUrl } from './clipboardCharacter';
 import { isSafeImageUrl } from './importFormats';
 import { type ImagePool, internImageUrl, resolveImageUrl } from './imagePool';
-import { CharacterAvatar } from './CharacterCard';
+import { CharacterAvatar, SystemAvatar } from './CharacterCard';
 import { ColorInput } from './ColorInput';
 
 type FaceDraft = { name: string; iconUrl: string; originalUrl: string };
@@ -33,6 +33,8 @@ export function CharacterPanel({
   onSelectForComposer?: (char: Character) => void;
 }) {
   const characters = p.characters ?? [];
+  const system = characters.find(c => c.id === SYSTEM_CHARACTER_ID);
+  const ordered = system ? [system, ...characters.filter(c => c !== system)] : characters;
   const [active, setActive] = useState(characters[0]?.id ?? '');
   const [editingCharId, setEditingCharId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState(false);
@@ -122,6 +124,11 @@ export function CharacterPanel({
   function save() {
     if (!draft) return;
     try {
+      if (draft.id === SYSTEM_CHARACTER_ID) {
+        if (dirty) commit(updateSystemBadge(p, draft.systemBadge ?? ''));
+        cancelEdit();
+        return;
+      }
       const pool: ImagePool = { ...(p.images ?? {}) };
       const validateAndIntern = (rawUrl: string): string => {
         const resolved = resolveImageUrl(rawUrl, p.images);
@@ -170,7 +177,7 @@ export function CharacterPanel({
   }
 
   function add(next: Character) {
-    if (characters.some((x) => x.name === next.name))
+    if (hasCharacterName(characters, next.name))
       throw Error('같은 이름의 캐릭터가 이미 있습니다.');
     commit({
       ...p,
@@ -220,7 +227,7 @@ export function CharacterPanel({
               ◂
             </button>
           )}
-          <span>👤 캐릭터 {characters.length}명</span>
+          <span>👤 캐릭터 {characters.length - (system ? 1 : 0)}명</span>
         </div>
         <button
           type="button"
@@ -236,7 +243,8 @@ export function CharacterPanel({
 
       <nav className="character-sidebar-list" aria-label="캐릭터 목록">
         <div className="character-sidebar-list-inner">
-          {characters.map((x, i) => {
+          {ordered.map((x, i) => {
+            const isSystem = x.id === SYSTEM_CHARACTER_ID;
             const count = p.blocks.filter((b) => b.characterId === x.id).length;
             const isEditing = editingCharId === x.id;
             const isSelected = active === x.id;
@@ -257,6 +265,7 @@ export function CharacterPanel({
             return (
               <div
                 key={x.id}
+                data-system={isSystem || undefined}
                 className={`char-sidebar-item ${isEditing ? 'is-editing' : ''} ${isSelected ? 'is-selected' : ''} ${dropClass}`.trim()}
               >
                 <div
@@ -268,11 +277,13 @@ export function CharacterPanel({
                   title={
                     isEditing
                       ? undefined
-                      : '더블클릭하여 편집, Alt+클릭하여 입력창에 적용'
+                      : isSystem
+                        ? '더블클릭하여 배지 편집, Alt+클릭하여 시스템 메시지 작성'
+                        : '더블클릭하여 편집, Alt+클릭하여 입력창에 적용'
                   }
-                  draggable={!isEditing}
+                  draggable={!isEditing && !isSystem}
                   onDragStart={(e) => {
-                    if (isEditing) {
+                    if (isSystem || isEditing) {
                       e.preventDefault();
                       return;
                     }
@@ -281,7 +292,7 @@ export function CharacterPanel({
                     e.dataTransfer.setData('text/plain', x.id);
                   }}
                   onDragOver={(e) => {
-                    if (dragCharIndex === null || dragCharIndex === i) return;
+                    if (isSystem || dragCharIndex === null || dragCharIndex === i) return;
                     e.preventDefault();
                     const rect = e.currentTarget.getBoundingClientRect();
                     const after = e.clientY >= rect.top + rect.height / 2;
@@ -295,8 +306,8 @@ export function CharacterPanel({
                     if (dragCharIndex !== null && dragCharIndex !== i) {
                       const nextCharacters = moveCharacter(
                         characters,
-                        dragCharIndex,
-                        i,
+                        characters.indexOf(ordered[dragCharIndex]),
+                        characters.indexOf(x),
                         !!dragOverChar?.after,
                       );
                       if (nextCharacters !== characters) {
@@ -331,11 +342,11 @@ export function CharacterPanel({
                   }}
                 >
                   <span className="char-nav-main">
-                    <CharacterAvatar
+                    {isSystem ? <SystemAvatar /> : <CharacterAvatar
                       url={displayIcon}
                       fallback={displayName}
                       color={displayColor}
-                    />
+                    />}
                     {isEditing && activeDraft && x.id !== SYSTEM_CHARACTER_ID ? (
                       editingName ? (
                         <input
@@ -389,12 +400,25 @@ export function CharacterPanel({
 
                 {isEditing && (
                   <div className="char-sidebar-detail">
-                    {x.id === SYSTEM_CHARACTER_ID ? (
+                    {x.id === SYSTEM_CHARACTER_ID && activeDraft ? (
                       <>
-                        <p className="muted-note char-system-note">
-                          고정 시스템 캐릭터입니다. 캐릭터 이름과 이미지 없이 시스템 전용
-                          형식으로 출력되며, 이름·색상·표정 편집 및 삭제가 제한됩니다.
-                        </p>
+                        <label className="system-badge-editor">
+                          <span>배지 문구 <span className="system-tag">{systemBadgeText(activeDraft.systemBadge)}</span></span>
+                          <input
+                            aria-label="시스템 배지 문구"
+                            placeholder={DEFAULT_SYSTEM_BADGE}
+                            value={activeDraft.systemBadge ?? ''}
+                            onChange={e => change({ ...activeDraft, systemBadge: e.target.value })}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                save();
+                              }
+                            }}
+                          />
+                        </label>
+                        <small className="muted-note">비워 두면 SYSTEM으로 표시합니다.</small>
                         <div
                           className="char-detail-actions"
                           onClick={(e) => e.stopPropagation()}
@@ -403,10 +427,13 @@ export function CharacterPanel({
                           <button
                             type="button"
                             className="ghost compact-btn"
-                            title="닫기 (Esc)"
+                            title="취소 (Esc)"
                             onClick={cancelEdit}
                           >
-                            닫기
+                            취소
+                          </button>
+                          <button type="button" className="primary compact-btn" onClick={save}>
+                            저장
                           </button>
                         </div>
                       </>

@@ -8,7 +8,7 @@ import type {
   NodeType,
   QuickCharacterSlot,
 } from './core';
-import { fuzzyName, inheritCharacter } from './characters';
+import { speakerCandidates, inheritCharacter } from './characters';
 import { FacePicker } from './FacePicker';
 import { ImageUrlInput } from './ImageUrlInput';
 import { ChannelPicker } from './ChannelPicker';
@@ -59,6 +59,7 @@ export function Composer({
   externalChannel?: { channel: string; key: number } | null;
 }) {
   const [activeTab, setActiveTab] = useState<NodeType>('message');
+  const [keepCustom, setKeepCustom] = useState(false);
   const [name, setName] = useState(''),
     [id, setId] = useState<string | null>(null),
     [icon, setIcon] = useState(''),
@@ -105,6 +106,7 @@ export function Composer({
     setActiveTab('message');
     setName(eyedrop.speaker);
     setId(eyedrop.characterId);
+    setKeepCustom(eyedrop.characterId === null);
     setIcon(eyedrop.iconUrl);
     setColor(eyedrop.color ?? '');
     if (eyedrop.channel !== undefined) {
@@ -121,11 +123,14 @@ export function Composer({
   }, [externalChannel]);
 
   const character = characters.find((c) => c.id === id);
-  const matches = characters.filter((c) => fuzzyName(c.name, name));
-  const isCustomSpeaker = !character && !matches.length;
+  const { system, normal } = speakerCandidates(characters, name);
+  const matches = system && (!name || character || keepCustom) ? [...normal, system] : normal;
+  const inferred = keepCustom ? undefined : normal[0];
+  const isCustomSpeaker = !character && !inferred;
   const selected = Math.min(index, Math.max(0, matches.length - 1));
 
   function pick(c: Character) {
+    setKeepCustom(false);
     setId(c.id);
     setName(c.name);
     setIcon(c.iconUrl || c.faces[0]?.iconUrl || '');
@@ -136,7 +141,7 @@ export function Composer({
 
   function submit() {
     if (disabled || !text.trim()) return;
-    const c = character ?? characters.find((c) => c.name === name) ?? matches[0];
+    const c = character ?? inferred;
     let b: Block = {
       id: crypto.randomUUID(),
       speaker: name,
@@ -218,10 +223,7 @@ export function Composer({
       if (slotNum !== null) {
         e.preventDefault();
         e.stopPropagation();
-        const c =
-          character ??
-          characters.find((ch) => ch.name === name) ??
-          (name.trim() ? matches[0] : undefined);
+        const c = character ?? (name.trim() ? inferred : undefined);
         const slot: QuickCharacterSlot = c
           ? {
             speaker: c.name,
@@ -328,6 +330,7 @@ export function Composer({
                       onChange={(e) => {
                         if (id !== null) setUrlOpen(false);
                         setName(e.target.value);
+                        setKeepCustom(false);
                         setId(null);
                         setIcon('');
                         setOpen(true);
@@ -360,6 +363,7 @@ export function Composer({
                             onClick={() => pick(c)}
                           >
                             <CharacterCard
+                              system={c.id === SYSTEM_CHARACTER_ID}
                               name={c.name}
                               iconUrl={c.iconUrl || c.faces[0]?.iconUrl || ''}
                               color={c.color}

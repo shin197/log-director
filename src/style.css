@@ -1225,7 +1225,16 @@ code {
   font-weight: 600;
 }
 
+.system-badge-editor {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.system-badge-editor input { min-width: 0; width: 100%; }
+
 .system-tag {
+  overflow-wrap: anywhere;
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.6px;
@@ -1805,7 +1814,7 @@ code {
   background: rgba(240, 195, 109, 0.08);
 }
 
-.dice-textarea {
+.rich-editor.dice-editor {
   border-left: 2px solid var(--accent-border);
 }
 
@@ -2711,6 +2720,14 @@ code {
   border-radius: var(--radius-md);
   border: 1px solid transparent;
   background: transparent;
+}
+
+.char-sidebar-item[data-system] {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg-surface);
+  box-shadow: 0 -8px var(--bg-surface);
 }
 
 .char-sidebar-item.is-selected:not(.is-editing)>.char-sidebar-card {
@@ -4812,6 +4829,55 @@ dialog::backdrop {
   gap: 16px;
 }
 
+.base-theme-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.base-theme-picker button {
+  display: grid;
+  height: auto;
+  padding: 10px;
+  gap: 4px;
+  text-align: left;
+  white-space: normal;
+}
+
+.base-theme-picker small { color: var(--text-secondary); }
+.base-theme-picker button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-dim);
+}
+
+[data-theme="log-director"] .style-sample-message {
+  padding: 9px 12px;
+  border-radius: 4px;
+}
+[data-theme="log-director"] .style-sample-message:not(.no-avatar) { grid-template-columns: 36px minmax(0, 1fr); }
+[data-theme="log-director"] .style-sample-message.is-system {
+  padding: 7px 14px;
+  border-left: 2px solid var(--border-default);
+  background: rgba(255,255,255,.015);
+}
+[data-theme="log-director"] :is(.style-sample-avatar,.style-sample-avatar-img) {
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+}
+[data-theme="log-director"] .style-sample-speaker { font-size: 13.5px; font-weight: 600; }
+[data-theme="log-director"] .style-sample-text { line-height: 1.55; }
+[data-theme="log-director"] .style-sample-dice {
+  margin-top: 3px;
+  padding: 4px 10px;
+  color: var(--text-secondary);
+  background: rgba(0,0,0,.22);
+  border-left: 2px solid var(--accent-border);
+  border-radius: 0 4px 4px 0;
+}
+
 .style-card-preview-scope {
   display: flex;
   flex-direction: column;
@@ -5327,6 +5393,21 @@ dialog::backdrop {
 }
 
 /* Editor Timeline: Apply Export Styles Mode */
+.log-scroll.is-director {
+  background: var(--styled-page-bg);
+  color: var(--styled-text-color);
+  font-family: var(--styled-font-family);
+}
+.log-scroll.is-director .log-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--styled-message-gap);
+  max-width: var(--styled-container-width);
+}
+.log-scroll.is-director .log-message:not(.editing) { border-bottom-color: var(--styled-divider-color); }
+.log-scroll.is-director .log-message.no-avatar:not(.editing) { grid-template-columns: minmax(0,1fr); }
+.log-scroll.is-director :is(.system-tag,.message-header time) { color: var(--styled-meta-color); }
+
 .log-scroll.is-styled {
   background: var(--styled-page-bg, #121212);
   color: var(--styled-text-color, #eeeeee);

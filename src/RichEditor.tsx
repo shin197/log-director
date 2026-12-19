@@ -17,7 +17,8 @@ import './richEditor.css';
 
 export type RichHandle = { focus: () => void; cursor: () => number };
 type Props = {
-  ref: Ref<RichHandle>;
+  ref?: Ref<RichHandle>;
+  className?: string;
   value: Body;
   onChange: (body: Body) => void;
   label: string;
@@ -518,7 +519,7 @@ export function RichEditor(props: Props) {
     <>
       <div
         ref={host}
-        className="rich-editor"
+        className={props.className ? 'rich-editor ' + props.className : 'rich-editor'}
         data-placeholder={props.placeholder}
         data-empty={!props.value.text}
         aria-disabled={!!props.disabled}

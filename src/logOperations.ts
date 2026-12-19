@@ -64,6 +64,7 @@ export function splitBlock(block: Block, mode: SplitMode | number): Block[] {
     const body = sliceBody(block, start, part);
     if (!index) return { ...block, ...body };
     const next = { ...block, id: crypto.randomUUID(), ...body, diceResult: '' };
+    delete next.diceFormats;
     delete next.sourceIndex;
     delete next.sourceFileIndex;
     return next;
@@ -109,8 +110,14 @@ export function mergeConsecutive(
       (previous.channel ?? '') === channelKey &&
       sameFace;
     if (same && targetIdx >= 0) {
+      const diceFormats = [
+        ...(previous.diceFormats ?? []),
+        ...shiftFormats({ text: block.diceResult, inlineFormats: block.diceFormats },
+          previous.diceResult ? previous.diceResult.length + 1 : 0),
+      ];
       result[targetIdx] = {
         ...previous,
+        ...(diceFormats.length ? { diceFormats } : {}),
         ...(previous.inlineFormats || block.inlineFormats
           ? {
               inlineFormats: [
