@@ -10,7 +10,7 @@ import {
   getWrapPair,
   shouldSkipCloseChar,
 } from './textEdit';
-import { labels, motions, type Body, type Kind } from './inline';
+import { labels, motions, staticTones, type Body, type Kind } from './inline';
 import { schema, toDoc, fromDoc } from './richDocument';
 import 'prosemirror-view/style/prosemirror.css';
 import './richEditor.css';
@@ -451,8 +451,10 @@ export function RichEditor(props: Props) {
         {panel === 'more' && (
           <div className="inline-more" role="group" aria-label="크기와 글자 효과">
             <div className="inline-row">
-              {btn('emphasis', '방점')}
-              {[...motions, 'glow' as const].map((k) => btn(k, labels[k]))}
+              {staticTones.map((k) => btn(k, labels[k]))}
+            </div>
+            <div className="inline-row">
+              {motions.map((k) => btn(k, labels[k]))}
             </div>
           </div>
         )}

@@ -10,22 +10,40 @@ export const labels = {
   small: '작게',
   emphasis: '방점',
   outline: '외곽선',
-  shake: '흔들림',
+  fadeout: '흐림',
+  haze: '스포일러',
+  spaced: '자간 강조',
+  inner: '내면',
+  shake: '흔들',
   glow: '발광',
   glitch: '글리치',
   wave: '물결',
-  breath: '숨결',
-  echo: '메아리',
-  pulse: '맥박',
-  hesitate: '머뭇거림',
-  press: '짓누름',
-  offset: '어긋남',
+  chill: '오한',
+  leap: '점프',
+  wet: '젖음',
+  flicker: '명멸',
 };
 export type Kind = keyof typeof labels;
 export type Format = { type: Kind; start: number; end: number; value?: string };
 export type Body = { text: string; inlineFormats?: Format[] };
 export const kinds = Object.keys(labels) as Kind[];
-export const motions: Kind[] = ['shake', 'glitch', 'wave', 'breath', 'echo', 'pulse', 'hesitate', 'press', 'offset'];
+// Duration and phase spacing in ms. A null step scatters letters across the cycle.
+const glyphTiming = {
+  wave: [2400, 110],
+  chill: [2400, null],
+  leap: [1500, 100],
+  dreamy: [3600, 60],
+  vertigo: [5200, 0],
+  wet: [5600, 160],
+} as const;
+type GlyphMotion = keyof typeof glyphTiming;
+export const motions: Kind[] = [
+  'shake', 'glitch', 'wave', 'chill', 'leap',
+  'wet', 'flicker',
+];
+export const staticTones: Kind[] = [
+  'emphasis', 'glow', 'fadeout', 'haze', 'spaced', 'inner'
+];
 export const sizes: Kind[] = ['large', 'small'];
 
 export function validFormats({ text, inlineFormats }: Body): Format[] {
@@ -75,12 +93,12 @@ export function validFormats({ text, inlineFormats }: Body): Format[] {
     for (const ruby of rubies) {
       if (ruby.start >= f.end) break;
       if (ruby.end <= start) continue;
-      if (start < ruby.start) pieces.push({...f, start, end: ruby.start});
+      if (start < ruby.start) pieces.push({ ...f, start, end: ruby.start });
       start = ruby.end;
     }
-    if (start < f.end) pieces.push({...f, start});
+    if (start < f.end) pieces.push({ ...f, start });
     return pieces;
-  }).sort((a,b) => a.start-b.start);
+  }).sort((a, b) => a.start - b.start);
 }
 
 export function shiftFormats(b: Body, offset: number): Format[] {
@@ -188,9 +206,9 @@ export function formatStyle(type: Kind, value?: string) {
     ? 'color:' + value
     : type === 'highlight'
       ? 'background-color:' +
-        value +
-        ';color:' +
-        (value === '#242b36' ? '#fff' : '#161c24')
+      value +
+      ';color:' +
+      (value === '#242b36' ? '#fff' : '#161c24')
       : '';
 }
 const escapeText = (s: string) =>
@@ -208,9 +226,8 @@ const graphemes =
 
 export function inlineHtml(b: Body, motion = true) {
   if (!b.inlineFormats?.length) return escapeText(b.text);
-  let waveIndex = 0;
-  let offsetIndex = 0;
-  let offsetRange: Format | undefined;
+  let glyphIndex = 0;
+  let activeMotion: Format | undefined;
   let html = '',
     stack: Format[] = [];
   function transition(next: Format[]) {
@@ -235,32 +252,41 @@ export function inlineHtml(b: Body, motion = true) {
   }
   runs(b, (text, formats) => {
     transition(motion ? formats : formats.filter((f) => !motions.includes(f.type)));
-    const wave = stack.find((f) => f.type === 'wave');
-    const offset = stack.find((f) => f.type === 'offset');
-    if (offset && graphemes) {
-      if (offset !== offsetRange) offsetIndex = 0;
-      offsetRange = offset;
+    const effect = stack.find(f => Object.hasOwn(glyphTiming, f.type));
+    const isInner = stack.some(f => f.type === 'inner');
+    if ((!effect && !isInner) || !graphemes) {
+      html += escapeText(text);
+      return;
+    }
+    if (!effect) {
       for (const { segment } of graphemes.segment(text)) {
-        if (/^\s+$/.test(segment)) html += escapeText(segment);
-        else {
-          const direction = offsetIndex++ % 2 ? 'down' : 'up';
-          html += '<span class="ld-offset-' + direction + '">' + escapeText(segment) + '</span>';
-        }
+        html += /^\s+$/.test(segment)
+          ? escapeText(segment)
+          : '<span class="ld-glyph">' + escapeText(segment) + '</span>';
       }
       return;
     }
-    if (!wave || !graphemes) html += escapeText(text);
-    else
-      for (const { segment } of graphemes.segment(text)) {
-        html += /\s/.test(segment)
-          ? escapeText(segment)
-          : '<span style="animation-delay:-' +
-            (waveIndex % 16) * 95 +
-            'ms">' +
-            escapeText(segment) +
-            '</span>';
-        waveIndex++;
+    if (activeMotion !== effect) glyphIndex = 0;
+    activeMotion = effect;
+    const [duration, step] = glyphTiming[effect.type as GlyphMotion];
+    for (const { segment } of graphemes.segment(text)) {
+      if (/^\s+$/.test(segment)) {
+        html += escapeText(segment);
+        continue;
       }
+      // Negative delays keep the whole phrase moving immediately on render.
+      // Keep wet letters within one breath even on long lines.
+      const phase = effect.type === 'vertigo'
+        ? duration - [0, 85, 320, 135, 40, 230, 360][glyphIndex % 7]
+        : effect.type === 'wet'
+          ? Math.round(420 + 300 * Math.sin(glyphIndex * .63) + 110 * Math.sin(glyphIndex * 1.7))
+          : step === null
+            ? Math.floor(((glyphIndex * 0.618034) % 1) * duration)
+            : duration - (glyphIndex * step) % duration;
+      html += '<span class="ld-glyph" style="animation-delay:-' + phase + 'ms">' +
+        escapeText(segment) + '</span>';
+      glyphIndex++;
+    }
   });
   transition([]);
   return html;
@@ -305,27 +331,101 @@ export const inlineCss = `
 .ld-outline{-webkit-text-stroke:.105em var(--ld-outline,#101521);paint-order:stroke fill}
 
 .ld-glow{text-shadow:0 0 .22em currentColor,0 0 .6em currentColor}
+.ld-fadeout{display:inline-block;max-width:100%;-webkit-mask-image:linear-gradient(90deg,#000 15%,rgba(0,0,0,.18));mask-image:linear-gradient(90deg,#000 15%,rgba(0,0,0,.18))}
+.ld-haze{filter:blur(.28em);opacity:.76;transition:filter .2s ease,opacity .2s ease;cursor:help}
+.message-text .ld-haze:hover,.message-text .ld-haze:focus-visible,.message-text .ld-haze:active{filter:none;opacity:1}
+.ld-spaced{letter-spacing:.24em}
+.ld-inner{letter-spacing:-.18em;opacity:.7;font-size:.94em}
+.ld-inner .ld-glyph{display:inline-block;transform:scaleX(.85);transform-origin:50% 50%}
 `;
-export const motionCss =
-  `@media(prefers-reduced-motion:no-preference){
-    .message-text .ld-breath{animation:ld-breath 3.2s ease-in-out infinite}
-    .message-text .ld-echo{animation:ld-echo 2.6s ease-out infinite}
-    .message-text :is(.ld-pulse,.ld-hesitate,.ld-press,.ld-offset-up,.ld-offset-down){display:inline-block;max-width:100%}
-    .message-text .ld-pulse{animation:ld-pulse 2.1s ease-out infinite}
-    .message-text .ld-hesitate{animation:ld-hesitate 2.8s ease-in-out infinite}
-    .message-text .ld-press{transform-origin:center bottom;animation:ld-press 2.4s ease-in-out infinite}
-    .message-text :is(.ld-offset-up,.ld-offset-down){animation:ld-offset 2.3s ease-in-out infinite}
-    .ld-offset-up{--ld-shift:-.16em}.ld-offset-down{--ld-shift:.16em}
+const glyphRules = Object.entries(glyphTiming).map(([name, [duration]]) =>
+  `.message-text .ld-${name} .ld-glyph{animation-name:ld-${name};animation-duration:${duration}ms}`
+).join('\n');
+
+export const motionCss = `
+@media(prefers-reduced-motion:no-preference){
+  .message-text .ld-glyph{display:inline-block;transform-origin:50% 80%;animation-iteration-count:infinite;animation-timing-function:ease-in-out}
+  .message-text .ld-shake{display:inline-block;max-width:100%;overflow-wrap:anywhere;animation:ld-shake .22s steps(2) infinite}
+  .message-text .ld-glitch{animation:ld-glitch 1.45s steps(1) infinite}
+  .message-text .ld-vertigo{
+    display:inline-block;max-width:100%;overflow-wrap:anywhere;transform-origin:50% 85%;
+    animation:ld-sway ${glyphTiming.vertigo[0]}ms ease-in-out infinite;
   }
-  @keyframes ld-pulse{0%,17%,38%,100%{transform:scale(1)}9%{transform:scale(1.12)}26%{transform:scale(1.07)}}
-  @keyframes ld-hesitate{0%,58%,100%{transform:translateX(0)}18%,32%{transform:translateX(.17em)}42%{transform:translateX(.08em)}50%{transform:translateX(.13em)}}
-  @keyframes ld-press{0%,75%,100%{transform:scaleY(1)}36%,50%{transform:scaleY(.76)}}
-  @keyframes ld-offset{0%,78%,100%{transform:translateY(0)}35%,47%{transform:translateY(var(--ld-shift))}}
-  @keyframes ld-breath{0%,100%{opacity:1}50%{opacity:.68}}
-  @keyframes ld-echo{
-    0%,10%{text-shadow:0 0 0 transparent,0 0 0 transparent}
-    35%{text-shadow:.22em .04em .015em color-mix(in srgb,currentColor 72%,transparent),.45em .08em .025em color-mix(in srgb,#a9bff2 46%,transparent)}
-    60%{text-shadow:.42em .07em .025em color-mix(in srgb,currentColor 56%,transparent),.78em .13em .035em color-mix(in srgb,#a9bff2 34%,transparent)}
-    90%,100%{text-shadow:.65em .1em .05em transparent,1.05em .17em .06em transparent}
-  }` +
-  '@media(prefers-reduced-motion:no-preference){.message-text .ld-shake{display:inline-block;max-width:100%;animation:ld-shake .24s steps(2) infinite}.message-text .ld-wave>span{display:inline-block;max-width:100%;vertical-align:baseline;overflow-wrap:anywhere}.message-text .ld-wave>span{animation:ld-wave 1.65s ease-in-out infinite}.message-text .ld-glitch{animation:ld-glitch 1.45s steps(1) infinite}}@keyframes ld-shake{20%,80%{transform:translate(-1px,1px)}40%{transform:translate(1px,-1px)}60%{transform:translate(-1px,-1px)}}@keyframes ld-wave{25%{transform:translateY(-.13em)}75%{transform:translateY(.13em)}}@keyframes ld-glitch{0%,48%,77%{text-shadow:-1px 0 #00c5dd,1px 0 #e74580}42%,70%{text-shadow:-.14em .03em #00c5dd,.12em -.04em #e74580}46%,74%{text-shadow:.08em -.06em #00c5dd,-.12em 0 #e74580}}';
+  .message-text .ld-wet .ld-glyph{animation-timing-function:cubic-bezier(.37,0,.32,1)}
+  .message-text .ld-flicker{animation:ld-flicker 3.8s steps(1) infinite}
+  .message-text .ld-chill .ld-glyph{animation-timing-function:steps(1)}
+  ${glyphRules}
+}
+@keyframes ld-shake{
+0%,100%{transform:translate(-1px,0)}
+25%{transform:translate(1px,-.5px)}
+50%{transform:translate(-.5px,.5px)}
+75%{transform:translate(1px,0)}
+
+
+}
+@keyframes ld-glitch{
+  0%,48%,77%{text-shadow:-1px 0 #00c5dd,1px 0 #e74580}
+  42%,70%{text-shadow:-.14em .03em #00c5dd,.12em -.04em #e74580}
+  46%,74%{text-shadow:.08em -.06em #00c5dd,-.12em 0 #e74580}
+}
+@keyframes ld-wave{
+  0%,100%{transform:translateY(.08em)}
+  50%{transform:translateY(-.10em)}
+}
+@keyframes ld-chill{
+  0%,62%,80%,100%{transform:none}
+  64%{transform:translate(-.035em,.015em)}
+  68%{transform:translate(.035em,-.015em)}
+  72%{transform:translate(-.025em,-.015em)}
+  76%{transform:translate(.025em,.01em)}
+}
+@keyframes ld-leap{
+  0%,45%,100%{transform:none}
+  7%,35%{transform:scale(1.09,.84)}
+  21%{transform:translateY(-.36em) scale(.96,1.09)}
+}
+@keyframes ld-sway{
+  0%,100%{transform:translateX(-.1em) rotate(-.5deg) skewX(4deg)}
+  33%{transform:translateX(.14em) rotate(.65deg) skewX(-6deg)}
+  49%{transform:translateX(.04em) rotate(.1deg) skewX(-1deg)}
+  60%{transform:translateX(.08em) rotate(.3deg) skewX(-3deg)}
+  86%{transform:translateX(-.12em) rotate(-.6deg) skewX(5deg)}
+}
+@keyframes ld-vertigo{
+  0%,100%{transform:rotate(-3deg)}
+  33%{transform:rotate(5deg)}
+  49%{transform:rotate(-1deg)}
+  60%{transform:rotate(2deg)}
+  86%{transform:rotate(-4deg)}
+}
+@keyframes ld-dreamy{
+  0%,100%{transform:translateY(.05em) rotate(-1.5deg);opacity:.76;filter:blur(.5px)}
+  50%{transform:translateY(-.10em) rotate(1.5deg);opacity:1;filter:blur(0px)}
+}
+@keyframes ld-flicker{
+  0%,22%,26%,61%,65%,69%,100%{opacity:1}
+  24%{opacity:.38}
+  63%{opacity:.72}
+  67%{opacity:.25}
+}
+@keyframes ld-wet{
+  0%,100%{
+    opacity:.92;
+    filter:blur(.03em);
+    text-shadow:
+      0 .05em .12em color-mix(in srgb,currentColor 64%,transparent),
+      0 .16em .24em color-mix(in srgb,currentColor 48%,transparent);
+      0 .24em .36em color-mix(in srgb,currentColor 12%,transparent);
+  }
+  50%{
+    opacity:.42;
+    filter:blur(.06em);
+    text-shadow:
+      0 .05em .12em color-mix(in srgb,currentColor 48%,transparent),
+      0 .16em .24em color-mix(in srgb,currentColor 48%,transparent);
+      0 .24em .36em color-mix(in srgb,currentColor 12%,transparent);
+  }
+}
+
+`;

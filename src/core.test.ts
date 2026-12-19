@@ -3738,10 +3738,27 @@ test('루비와 겹친 기존 방점은 양끝만 남고 새 반복 효과는 �
   assert.deepEqual(validFormats(body).map(f=>[f.type,f.start,f.end]), [
     ['emphasis',0,1],['ruby',1,3],['emphasis',3,4]
   ]);
-  for (const type of ['breath','echo','pulse','hesitate','press','offset'] as const) {
+});
+
+test('제거한 효과는 무시하고 원문과 함께 적용한 일반 서식은 보존한다', () => {
+  const bold = {type:'bold',start:0,end:2};
+  for (const type of ['sob','echo','pulse','hesitate','press','offset','twitch','abyss','heartbeat','crimson','shiver','float','breath','twist','flame','reverb','sink','pressure','frost','nostalgia','whisper','teary','warm','timid','ghost','firm']) {
+    const body = {text:'안녕',inlineFormats:[bold,{type,start:0,end:2}]} as Body;
+    assert.equal(inlineHtml(body), '<strong class="ld-bold">안녕</strong>');
+  }
+});
+
+test('반복 효과의 편집 왕복과 정적 HTML 출력', () => {
+  for (const type of ['shake','glitch','wave','chill','leap','dreamy','wet','flicker'] as const) {
     const effect: Body = {text:'안녕',inlineFormats:[{type,start:0,end:2}]};
     assert.deepEqual(fromDoc(toDoc(effect)),effect);
     assert.ok(inlineHtml(effect).includes('ld-'+type));
+    if (['shake','glitch','flicker'].includes(type)) {
+      assert.equal(inlineHtml(effect), '<span class="ld-'+type+'">안녕</span>');
+    } else {
+      const delays = inlineHtml(effect).match(/animation-delay:-\d+ms/g);
+      assert.equal(new Set(delays).size, 2);
+    }
     assert.equal(inlineHtml(effect,false),'안녕');
   }
 });
@@ -3865,11 +3882,11 @@ test('손상된 범위 및 잘못된 색상 제거, 본문과 루비 HTML 이스
   assert.match(inlineHtml(body), /&lt;img&gt;/);
 });
 
-test('물결은 결합 이모지를 한 글자로 출력하고 애니메이션 해제 시 원문만 유지한다', () => {
+test('젖음 효과는 결합 이모지를 한 글자로 출력하고 애니메이션 해제 시 원문만 유지한다', () => {
   const text = '🌙👨‍👩‍👧‍👦별';
   const body: Body = {
     text,
-    inlineFormats: [{ type: 'wave', start: 0, end: text.length }],
+    inlineFormats: [{ type: 'wet', start: 0, end: text.length }],
   };
   assert.equal(inlineHtml(body).match(/animation-delay/g)?.length, 3);
   assert.equal(inlineHtml(body, false), text);
@@ -3891,4 +3908,35 @@ test('크기와 정적 서식은 프로젝트, 편집 문서, 애니메이션 �
   const small = { type: 'small' as const, start: 0, end: 2 };
   assert.deepEqual(validFormats({ text: '한밤', inlineFormats: [small, ...formats] }),
     [small, ...formats.slice(1)]);
+});
+
+test('신규 정적 톤 효과와 감정 모션 효과의 편집 왕복 및 HTML 출력', () => {
+  const staticEffects = ['fadeout', 'haze', 'spaced'] as const;
+  for (const type of staticEffects) {
+    const body: Body = { text: '여운', inlineFormats: [{ type, start: 0, end: 2 }] };
+    assert.deepEqual(fromDoc(toDoc(body)), body);
+    assert.equal(inlineHtml(body, false), `<span class="ld-${type}">여운</span>`);
+  }
+  const innerBody: Body = { text: '여운 속', inlineFormats: [{ type: 'inner', start: 0, end: 4 }] };
+  assert.deepEqual(fromDoc(toDoc(innerBody)), innerBody);
+  assert.equal(
+    inlineHtml(innerBody, false),
+    '<span class="ld-inner"><span class="ld-glyph">여</span><span class="ld-glyph">운</span> <span class="ld-glyph">속</span></span>',
+  );
+
+  const glyphMotions = ['wave', 'chill', 'dreamy', 'wet', 'leap', 'vertigo'] as const;
+  const phraseMotions = ['shake', 'flicker'] as const;
+  for (const type of [...glyphMotions, ...phraseMotions]) {
+    const body: Body = { text: '감정', inlineFormats: [{ type, start: 0, end: 2 }] };
+    assert.deepEqual(fromDoc(toDoc(body)), body);
+    const html = inlineHtml(body, true);
+    assert.ok(html.includes(`ld-${type}`));
+    if ((glyphMotions as readonly string[]).includes(type)) {
+      const delays = html.match(/animation-delay:-\d+ms/g);
+      assert.equal(new Set(delays).size, 2);
+    } else {
+      assert.equal(html, `<span class="ld-${type}">감정</span>`);
+    }
+    assert.equal(inlineHtml(body, false), '감정');
+  }
 });

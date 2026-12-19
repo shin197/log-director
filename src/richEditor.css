@@ -60,13 +60,13 @@
   color: var(--accent);
   pointer-events: none;
 }
-.rich-editor :is(.ld-shake, .ld-glitch, .ld-wave, .ld-breath, .ld-echo, .ld-pulse, .ld-hesitate, .ld-press, .ld-offset) {
+.rich-editor :is(.ld-shake, .ld-glitch, .ld-wave, .ld-chill, .ld-leap, .ld-dreamy, .ld-vertigo, .ld-wet, .ld-wet2, .ld-flicker, .ld-fog, .ld-fadeout, .ld-haze, .ld-spaced, .ld-inner) {
   border-bottom: 2px dotted var(--accent);
 }
 .inline-tools {
   position: fixed;
   z-index: 10000;
-  max-width: calc(100vw - 12px);
+  max-width: min(560px, calc(100vw - 12px));
   max-height: 80vh;
   overflow: auto;
   background: var(--bg-elevated);
@@ -95,7 +95,7 @@
   background: var(--border-strong);
   margin: 0 3px;
 }
-.inline-more > .inline-row { flex-wrap: nowrap; overflow-x: auto; justify-content: safe center; }
+.inline-more > .inline-row { flex-wrap: wrap; justify-content: center; }
 .inline-more button { flex: none; white-space: nowrap; }
 .inline-row button {
   padding: 0 7px;
