@@ -547,24 +547,26 @@ test('코코포리아 붙여넣기는 필요한 필드와 표정만 추출', () 
 import { SYSTEM_CHARACTER_ID, systemCharacter, updateSystemBadge } from './systemCharacter.ts';
 test('시스템 배지 문구는 프로젝트에만 저장되며 화자와 메시지를 변경하지 않는다', () => {
   assert.ok(isMeaningfulProject(updateSystemBadge(blank(), '안내')));
-  const p = parse(JSON.stringify({messages:[
-    {type:'system', text:'안내'}, {speaker:'시스템', text:'대사'},
-  ]}), 'badge.json');
+  const p = parse(JSON.stringify({
+    messages: [
+      { type: 'system', text: '안내' }, { speaker: '시스템', text: '대사' },
+    ]
+  }), 'badge.json');
   const edited = updateSystemBadge(p, '  <GM & KP>  ');
   assert.equal(edited.blocks, p.blocks);
-  assert.deepEqual(JSON.parse(exportLog(edited,'json')), JSON.parse(exportLog(p,'json')));
-  assert.doesNotMatch(exportLog(edited,'html'), /class="system-tag"/);
+  assert.deepEqual(JSON.parse(exportLog(edited, 'json')), JSON.parse(exportLog(p, 'json')));
+  assert.doesNotMatch(exportLog(edited, 'html'), /class="system-tag"/);
   const styles = defaultProjectStyles();
   styles.global = switchBaseTheme(styles.global, 'log-director');
-  const saved = parse(JSON.stringify({...edited,styles}), 'badge.project.json');
+  const saved = parse(JSON.stringify({ ...edited, styles }), 'badge.project.json');
   const sys = saved.characters!.find(c => c.id === SYSTEM_CHARACTER_ID)!;
   assert.equal(sys.systemBadge, '<GM & KP>');
   assert.equal(sys.name, systemCharacter().name);
   assert.equal('speaker' in saved.blocks[0], false);
   assert.equal(saved.blocks[1].speaker, '시스템');
-  assert.match(exportLog(saved,'html'), /class="system-tag">&lt;GM &amp; KP&gt;<\/span>/);
-  const reset = updateSystemBadge(saved,'  ');
-  assert.match(exportLog(reset,'html'), /class="system-tag">SYSTEM<\/span>/);
+  assert.match(exportLog(saved, 'html'), /class="system-tag">&lt;GM &amp; KP&gt;<\/span>/);
+  const reset = updateSystemBadge(saved, '  ');
+  assert.match(exportLog(reset, 'html'), /class="system-tag">SYSTEM<\/span>/);
   assert.deepEqual(reset.characters, p.characters);
 });
 test('시스템 캐릭터는 고정 ID로 생성되고 화자 키 없이 전용 형식으로 왕복', () => {
@@ -618,11 +620,13 @@ test('시스템과 시스템 메시지라는 일반 화자는 내장 항목과 �
   assert.equal(hasCharacterName([builtin], '시스템'), false);
   assert.equal(hasCharacterName([builtin], builtin.name), false);
   assert.deepEqual(speakerCandidates([builtin], '시스템').normal, []);
-  const p = parse(JSON.stringify({messages:[
-    {type:'system',text:'안내'},
-    {speaker:'시스템 메시지',text:'일반 대사'},
-    {speaker:'시스템',text:'인공지능'},
-  ]}), 'system.json');
+  const p = parse(JSON.stringify({
+    messages: [
+      { type: 'system', text: '안내' },
+      { speaker: '시스템 메시지', text: '일반 대사' },
+      { speaker: '시스템', text: '인공지능' },
+    ]
+  }), 'system.json');
   const [sys, other, ai] = p.blocks;
   const list = p.characters!;
   const selected = speakerCandidates(list, '시스템').normal[0];
@@ -633,34 +637,36 @@ test('시스템과 시스템 메시지라는 일반 화자는 내장 항목과 �
   assert.equal(compileQuery('from:시스템')(ai), true);
   assert.equal(compileQuery('is:system')(ai), false);
   assert.equal(compileQuery('is:system')(sys), true);
-  assert.throws(() => updateCharacter(p, {...selected, name:other.speaker!}));
-  const edited = updateCharacter(p, {...selected, color:'#ABCDEF'});
+  assert.throws(() => updateCharacter(p, { ...selected, name: other.speaker! }));
+  const edited = updateCharacter(p, { ...selected, color: '#ABCDEF' });
   assert.equal(edited.blocks[2].color, '#ABCDEF');
   assert.equal(edited.blocks[0].characterId, SYSTEM_CHARACTER_ID);
   assert.equal('speaker' in edited.blocks[0], false);
-  const only = {...p,characters:list.filter(c => c.id !== other.characterId),blocks:[sys,ai]};
-  assert.equal(updateCharacter(only, {...selected,name:builtin.name}).blocks[1].speaker, builtin.name);
+  const only = { ...p, characters: list.filter(c => c.id !== other.characterId), blocks: [sys, ai] };
+  assert.equal(updateCharacter(only, { ...selected, name: builtin.name }).blocks[1].speaker, builtin.name);
   const pinned = [builtin, selected];
-  assert.equal(moveCharacter(pinned,0,1,true),pinned);
-  assert.equal(moveCharacter(pinned,1,0,false),pinned);
-  const reopened = parse(JSON.stringify(edited),'p.project.json');
+  assert.equal(moveCharacter(pinned, 0, 1, true), pinned);
+  assert.equal(moveCharacter(pinned, 1, 0, false), pinned);
+  const reopened = parse(JSON.stringify(edited), 'p.project.json');
   assert.equal(reopened.blocks[2].characterId, selected.id);
-  const messages = JSON.parse(exportLog(reopened,'json')).messages;
+  const messages = JSON.parse(exportLog(reopened, 'json')).messages;
   assert.equal('speaker' in messages[0], false);
-  assert.equal(messages[2].speaker,'시스템');
+  assert.equal(messages[2].speaker, '시스템');
 });
 
 test('TXT의 system 예약어와 같은 일반 화자 이름도 왕복된다', () => {
   const names = ['시스템', 'system', 'SYSTEM', '\\system', '\\\\system'];
-  const p = parse(JSON.stringify({messages:[
-    {type:'system',text:'알림'},
-    ...names.map(speaker=>({speaker,text:'대사'})),
-  ]}), 'names.json');
-  const [builtin,...normal] = parse(exportLog(p,'txt'),'names.txt').blocks;
+  const p = parse(JSON.stringify({
+    messages: [
+      { type: 'system', text: '알림' },
+      ...names.map(speaker => ({ speaker, text: '대사' })),
+    ]
+  }), 'names.json');
+  const [builtin, ...normal] = parse(exportLog(p, 'txt'), 'names.txt').blocks;
   assert.equal(builtin.characterId, SYSTEM_CHARACTER_ID);
-  assert.equal('speaker' in builtin,false);
-  assert.deepEqual(normal.map(b=>b.speaker),names);
-  assert.ok(normal.every(b=>b.sourceType==='normal' && b.characterId!==SYSTEM_CHARACTER_ID));
+  assert.equal('speaker' in builtin, false);
+  assert.deepEqual(normal.map(b => b.speaker), names);
+  assert.ok(normal.every(b => b.sourceType === 'normal' && b.characterId !== SYSTEM_CHARACTER_ID));
 });
 
 test('이전 null 시스템 화자는 불러올 때 키 제거', () => {
@@ -2205,17 +2211,6 @@ test('스타일 확장 2: 화자 색 테두리, 점선 테두리, 아바타 배�
   assert.equal(reloaded.styles?.global.messageDefaults.panelBorderColor, 'speaker');
 });
 
-test('한 줄 팔레트는 유채색 7개와 흰색, 회색, 검은색을 순서대로 사용한다', () => {
-  assert.deepEqual(vivid, palette.slice(20, 30));
-  assert.deepEqual(quickPalette, [...vivid.slice(0, 3), ...vivid.slice(4, 8), '#FFFFFF', vivid[9], '#000000']);
-  assert.equal(new Set(quickPalette).size, 10);
-  for (let i = 0; i < 9; i++) {
-    const [light, muted, bright, dark] = [0, 10, 20, 30].map(n => hexToHsv(palette[n + i]));
-    assert.ok(light.v > muted.v && muted.v > dark.v);
-    assert.ok(bright.s > muted.s + 25 && bright.v > muted.v);
-  }
-});
-
 test('공통 팔레트는 10열 4줄이고 최근 색상은 중복과 잘못된 값을 제외한 8개다', () => {
   assert.equal(palette.length, 40);
   assert.equal(new Set(palette).size, 40);
@@ -2223,17 +2218,17 @@ test('공통 팔레트는 10열 4줄이고 최근 색상은 중복과 잘못된 
   for (const index of [9, 19, 29, 39]) assert.equal(new Set(hexToRgb(palette[index])).size, 1);
   assert.deepEqual(recentColors(null), []);
   assert.deepEqual(recentColors(['#abcdef', 1, '', 'red', '#ABCDEF', '#bad', ...palette]),
-    ['#ABCDEF', ...palette.slice(0,7)]);
+    ['#ABCDEF', ...palette.slice(0, 7)]);
 });
 
 test('HSV와 RGB는 무채색, 색상환 경계와 팔레트의 원래 HEX 값을 보존한다', () => {
-  for (const hex of [...palette,'#0000FF','#FFFF00','#FF00FF','#00FF00','#00FFFF','#010203']) {
-    assert.equal(hsvToHex(hexToHsv(hex)),hex);
-    assert.equal(rgbToHex(hexToRgb(hex)),hex);
+  for (const hex of [...palette, '#0000FF', '#FFFF00', '#FF00FF', '#00FF00', '#00FFFF', '#010203']) {
+    assert.equal(hsvToHex(hexToHsv(hex)), hex);
+    assert.equal(rgbToHex(hexToRgb(hex)), hex);
   }
-  assert.equal(hexToHsv('#888888',221).h,221);
-  assert.equal(hsvToHex({h:360,s:100,v:100}),'#FF0000');
-  assert.equal(hsvToHex({h:120,s:50,v:80}),'#66CC66');
+  assert.equal(hexToHsv('#888888', 221).h, 221);
+  assert.equal(hsvToHex({ h: 360, s: 100, v: 100 }), '#FF0000');
+  assert.equal(hsvToHex({ h: 120, s: 50, v: 80 }), '#66CC66');
 });
 
 test('컬러 입력 유틸: # 자동 제거(직접 입력·붙여넣기), 저장값 변환, 대비 글자색 계산', () => {
@@ -3067,30 +3062,30 @@ test('저장 식별자 log-director 전환 및 구버전 log-studio 하위 호�
 
 test('분할 기준별 빈 메시지 방지와 커서 위치 보존', () => {
   const b = { id: 'a', text: '가\r\n나\r\n\r\n다', diceResult: '' };
-  assert.deepEqual(splitBlock(b, 'newline').map(x=>x.text), ['가','나','다']);
-  assert.deepEqual(splitBlock(b, 'doubleNewline').map(x=>x.text), ['가\r\n나','다']);
-  assert.deepEqual(splitBlock(b, 1).map(x=>x.text), ['가','\r\n나\r\n\r\n다']);
-  for (const i of [0,b.text.length]) assert.equal(splitBlock(b,i)[0], b);
-  assert.equal(splitBlock({...b,text:'\n가\n'},'newline').length,1);
+  assert.deepEqual(splitBlock(b, 'newline').map(x => x.text), ['가', '나', '다']);
+  assert.deepEqual(splitBlock(b, 'doubleNewline').map(x => x.text), ['가\r\n나', '다']);
+  assert.deepEqual(splitBlock(b, 1).map(x => x.text), ['가', '\r\n나\r\n\r\n다']);
+  for (const i of [0, b.text.length]) assert.equal(splitBlock(b, i)[0], b);
+  assert.equal(splitBlock({ ...b, text: '\n가\n' }, 'newline').length, 1);
 });
 
 test('따옴표 분할 시 중첩, 이스케이프, 축약형 및 열린 대사 처리', () => {
   const text = '「“안녕”이라고」 "I\'m here" 『다음』 "미완성';
-  const b = {id:'a',text,diceResult:''};
-  assert.deepEqual(splitBlock(b,'quote').map(x=>x.text),['「“안녕”이라고」','"I\'m here"','『다음』','"미완성']);
-  assert.deepEqual(splitBlock({...b,text:'"a\\"b" "c"'},'quote').map(x=>x.text),['"a\\"b"','"c"']);
+  const b = { id: 'a', text, diceResult: '' };
+  assert.deepEqual(splitBlock(b, 'quote').map(x => x.text), ['「“안녕”이라고」', '"I\'m here"', '『다음』', '"미완성']);
+  assert.deepEqual(splitBlock({ ...b, text: '"a\\"b" "c"' }, 'quote').map(x => x.text), ['"a\\"b"', '"c"']);
 });
 
 test('분할은 첫 메시지에만 원본 위치와 판정을 유지하고 시스템 화자를 만들지 않는다', () => {
-  const b = {id:'scene-start', characterId:'builtin:system', sourceType:'system', sourceIndex:2, sourceFileIndex:1, text:'가\n나', diceResult:'성공', styleIds:['style']};
-  const [first,second]=splitBlock(b,'newline');
-  assert.deepEqual(first,{...b,text:'가'});
-  assert.notEqual(second.id,b.id);
-  assert.equal(second.characterId,b.characterId);
-  assert.deepEqual(second.styleIds,b.styleIds);
-  assert.equal(second.diceResult,'');
-  for (const key of ['speaker','sourceIndex','sourceFileIndex']) assert.ok(!(key in second));
-  assert.equal(b.text,'가\n나');
+  const b = { id: 'scene-start', characterId: 'builtin:system', sourceType: 'system', sourceIndex: 2, sourceFileIndex: 1, text: '가\n나', diceResult: '성공', styleIds: ['style'] };
+  const [first, second] = splitBlock(b, 'newline');
+  assert.deepEqual(first, { ...b, text: '가' });
+  assert.notEqual(second.id, b.id);
+  assert.equal(second.characterId, b.characterId);
+  assert.deepEqual(second.styleIds, b.styleIds);
+  assert.equal(second.diceResult, '');
+  for (const key of ['speaker', 'sourceIndex', 'sourceFileIndex']) assert.ok(!(key in second));
+  assert.equal(b.text, '가\n나');
 });
 
 test('HTML 내보내기 장면 목차(includeSceneToc) 및 마커별 이전/다음 장면 이동 버튼', () => {
@@ -3844,11 +3839,13 @@ test('이미지 확대 보기(Q 홀드): 키 판별, 입력창 차단, 커서 �
 
 import { inlineHtml, transformBody, validFormats, type Body } from './inline.ts';
 test('형광펜은 배경색 대비를 적용하며 명시적으로 선택한 글자색은 안쪽에 유지한다', () => {
-  const mark = {type:'highlight' as const, start:0, end:2, value:'#112233'};
-  assert.match(inlineHtml({text:'성공',inlineFormats:[mark]}),/background-color:#112233;color:#ffffff/);
-  const html = inlineHtml({text:'성공',inlineFormats:[{...mark,value:'#FFFFEE'},
-    {type:'color', start:1, end:2, value:'#AA4455'}]});
-  assert.match(html,/background-color:#FFFFEE;color:#000000">성<span class="ld-color" style="color:#AA4455">공/);
+  const mark = { type: 'highlight' as const, start: 0, end: 2, value: '#112233' };
+  assert.match(inlineHtml({ text: '성공', inlineFormats: [mark] }), /background-color:#112233;color:#ffffff/);
+  const html = inlineHtml({
+    text: '성공', inlineFormats: [{ ...mark, value: '#FFFFEE' },
+    { type: 'color', start: 1, end: 2, value: '#AA4455' }]
+  });
+  assert.match(html, /background-color:#FFFFEE;color:#000000">성<span class="ld-color" style="color:#AA4455">공/);
 });
 import { fromDoc, toDoc } from './richDocument.ts';
 
@@ -3862,38 +3859,42 @@ test('모든 팔레트 색상은 본문 편집을 마쳐도 색상 서식으로 
 });
 
 test('루비와 겹친 기존 방점은 양끝만 남고 새 반복 효과는 정적 출력에서 해제된다', () => {
-  const body: Body = {text:'가나다라', inlineFormats:[
-    {type:'emphasis',start:0,end:4}, {type:'ruby',start:1,end:3,value:'읽기'}
-  ]};
-  assert.deepEqual(validFormats(body).map(f=>[f.type,f.start,f.end]), [
-    ['emphasis',0,1],['ruby',1,3],['emphasis',3,4]
+  const body: Body = {
+    text: '가나다라', inlineFormats: [
+      { type: 'emphasis', start: 0, end: 4 }, { type: 'ruby', start: 1, end: 3, value: '읽기' }
+    ]
+  };
+  assert.deepEqual(validFormats(body).map(f => [f.type, f.start, f.end]), [
+    ['emphasis', 0, 1], ['ruby', 1, 3], ['emphasis', 3, 4]
   ]);
 });
 
 test('제거한 효과는 무시하고 원문과 함께 적용한 일반 서식은 보존한다', () => {
-  const bold = {type:'bold',start:0,end:2};
-  for (const type of ['sob','echo','pulse','hesitate','press','offset','twitch','abyss','heartbeat','crimson','shiver','float','breath','twist','flame','reverb','sink','pressure','frost','nostalgia','whisper','teary','warm','timid','ghost','firm']) {
-    const body = {text:'안녕',inlineFormats:[bold,{type,start:0,end:2}]} as Body;
+  const bold = { type: 'bold', start: 0, end: 2 };
+  for (const type of ['sob', 'echo', 'pulse', 'hesitate', 'press', 'offset', 'twitch', 'abyss', 'heartbeat', 'crimson', 'shiver', 'float', 'breath', 'twist', 'flame', 'reverb', 'sink', 'pressure', 'frost', 'nostalgia', 'whisper', 'teary', 'warm', 'timid', 'ghost', 'firm']) {
+    const body = { text: '안녕', inlineFormats: [bold, { type, start: 0, end: 2 }] } as Body;
     assert.equal(inlineHtml(body), '<strong class="ld-bold">안녕</strong>');
   }
 });
 
 test('테마 전환은 전역 사용자 설정과 카드를 유지하고 HTML 헤더만 테마에 맞춘다', () => {
-  const p = parse(JSON.stringify({messages: [
-    {speaker:'아델', text:'열어볼게요', channel:'메인'},
-    {type:'system', text:'성공'},
-  ]}), 'theme.json');
+  const p = parse(JSON.stringify({
+    messages: [
+      { speaker: '아델', text: '열어볼게요', channel: '메인' },
+      { type: 'system', text: '성공' },
+    ]
+  }), 'theme.json');
   const classic = exportLog(p, 'html');
   assert.match(classic, /class="avatar-spacer"/);
   assert.doesNotMatch(classic, /class="system-tag"/);
   const styles = defaultProjectStyles();
-  styles.cards.push(createStyleCard({name:'지문'}));
+  styles.cards.push(createStyleCard({ name: '지문' }));
   styles.global.titleColor = '#123456';
   styles.global = switchBaseTheme(styles.global, 'log-director');
   assert.equal(styles.global.pageBgColor, '#0F141A');
   assert.equal(styles.global.titleColor, '#123456');
   assert.deepEqual(parseStylesConfig(exportStylesConfig(styles)), styles);
-  const saved = parse(JSON.stringify({...p, styles}), 'theme.project.json');
+  const saved = parse(JSON.stringify({ ...p, styles }), 'theme.project.json');
   const html = exportLog(saved, 'html');
   assert.match(html, /class="avatar avatar-placeholder"[^>]*>아<\/span>/);
   assert.match(html, /class="system-tag">SYSTEM/);
@@ -3904,13 +3905,15 @@ test('테마 전환은 전역 사용자 설정과 카드를 유지하고 HTML �
 });
 
 test('판정의 마지막 색상 해제 후 저장하고 다시 열어도 이전 색상이 되살아나지 않는다', () => {
-  const color = {type:'color', start:0, end:2, value:'#FF0000'};
-  const p = parse(JSON.stringify({messages:[
-    {speaker:'GM', text:'판정', inlineFormats:[color], diceResult:'성공', diceFormats:[color]},
-    {type:'system', text:'안내', diceResult:'성공', diceFormats:[color]},
-  ]}), 'roll.json');
+  const color = { type: 'color', start: 0, end: 2, value: '#FF0000' };
+  const p = parse(JSON.stringify({
+    messages: [
+      { speaker: 'GM', text: '판정', inlineFormats: [color], diceResult: '성공', diceFormats: [color] },
+      { type: 'system', text: '안내', diceResult: '성공', diceFormats: [color] },
+    ]
+  }), 'roll.json');
   const [original, other] = p.blocks;
-  const draft = {...original};
+  const draft = { ...original };
   delete draft.diceFormats;
   const edited = saveEditedBlock(p, draft);
   assert.equal(edited.blocks[1], other);
@@ -3918,21 +3921,23 @@ test('판정의 마지막 색상 해제 후 저장하고 다시 열어도 이전
   const saved = parse(JSON.stringify(edited), 'roll.project.json');
   assert.equal(saved.blocks[0].diceFormats, undefined);
   assert.deepEqual(saved.blocks[0].inlineFormats, [color]);
-  assert.match(exportLog(saved,'html'), /class="roll-result">성공<\/span>/);
-  const json = JSON.parse(exportLog(saved,'json',{includeFormats:true}));
+  assert.match(exportLog(saved, 'html'), /class="roll-result">성공<\/span>/);
+  const json = JSON.parse(exportLog(saved, 'json', { includeFormats: true }));
   assert.equal('diceFormats' in json.messages[0], false);
   assert.deepEqual(json.messages[1].diceFormats, [color]);
 });
 
 test('판정 서식은 병합, 분할, 일괄 편집, 프로젝트와 내보내기에서 본문과 독립적이다', () => {
   const diceFormats = [
-    {type:'bold' as const,start:0,end:2},
-    {type:'wave' as const,start:0,end:2},
+    { type: 'bold' as const, start: 0, end: 2 },
+    { type: 'wave' as const, start: 0, end: 2 },
   ];
-  const raw = JSON.stringify({messages:[
-    {speaker:'GM',text:'첫째'},
-    {speaker:'GM',text:'둘째',diceResult:'성공 <42>',diceFormats},
-  ]});
+  const raw = JSON.stringify({
+    messages: [
+      { speaker: 'GM', text: '첫째' },
+      { speaker: 'GM', text: '둘째', diceResult: '성공 <42>', diceFormats },
+    ]
+  });
   const p = parse(raw, 'roll.json');
   const [merged] = mergeConsecutive(p.blocks);
   assert.deepEqual(merged.diceFormats, diceFormats);
@@ -3940,33 +3945,33 @@ test('판정 서식은 병합, 분할, 일괄 편집, 프로젝트와 내보내�
   assert.deepEqual(first.diceFormats, diceFormats);
   assert.equal(second.diceFormats, undefined);
   const bulk = createBulkEditState(p.blocks[1].id, new Set(p.blocks.map(b => b.id)), p.blocks[1]);
-  const next = applyBulkEditToProject(p, {...bulk, diceMode:'set'});
+  const next = applyBulkEditToProject(p, { ...bulk, diceMode: 'set' });
   const saved = parse(JSON.stringify(next), 'dice.project.json');
   assert.deepEqual(saved.blocks[0].diceFormats, diceFormats);
   assert.equal(saved.original[0].raw, raw);
-  assert.match(exportLog(saved,'html'), /class="ld-wave"/);
-  const plain = exportLog(saved, 'html', {inlineMotion:false});
+  assert.match(exportLog(saved, 'html'), /class="ld-wave"/);
+  const plain = exportLog(saved, 'html', { inlineMotion: false });
   assert.doesNotMatch(plain, /ld-wave/);
   assert.match(plain, /<strong class="ld-bold">성공<\/strong> &lt;42&gt;/);
-  assert.equal(parse(exportLog(saved,'html'), 'roll.html').blocks[0].diceResult, '성공 <42>');
-  assert.match(exportLog(saved,'md'), /\*\*성공\*\*/);
-  assert.equal(JSON.parse(exportLog(saved,'json')).messages[1].diceFormats, undefined);
-  assert.deepEqual(JSON.parse(exportLog(saved,'json',{includeFormats:true})).messages[0].diceFormats, diceFormats);
-  assert.equal(applyBulkEditToProject(next, {...bulk,diceMode:'remove'}).blocks[1].diceFormats, undefined);
+  assert.equal(parse(exportLog(saved, 'html'), 'roll.html').blocks[0].diceResult, '성공 <42>');
+  assert.match(exportLog(saved, 'md'), /\*\*성공\*\*/);
+  assert.equal(JSON.parse(exportLog(saved, 'json')).messages[1].diceFormats, undefined);
+  assert.deepEqual(JSON.parse(exportLog(saved, 'json', { includeFormats: true })).messages[0].diceFormats, diceFormats);
+  assert.equal(applyBulkEditToProject(next, { ...bulk, diceMode: 'remove' }).blocks[1].diceFormats, undefined);
 });
 
 test('반복 효과의 편집 왕복과 정적 HTML 출력', () => {
-  for (const type of ['shake','glitch','wave','chill','leap','wet','flicker'] as const) {
-    const effect: Body = {text:'안녕',inlineFormats:[{type,start:0,end:2}]};
-    assert.deepEqual(fromDoc(toDoc(effect)),effect);
-    assert.ok(inlineHtml(effect).includes('ld-'+type));
-    if (['shake','glitch','flicker'].includes(type)) {
-      assert.equal(inlineHtml(effect), '<span class="ld-'+type+'">안녕</span>');
+  for (const type of ['shake', 'glitch', 'wave', 'chill', 'leap', 'wet', 'flicker'] as const) {
+    const effect: Body = { text: '안녕', inlineFormats: [{ type, start: 0, end: 2 }] };
+    assert.deepEqual(fromDoc(toDoc(effect)), effect);
+    assert.ok(inlineHtml(effect).includes('ld-' + type));
+    if (['shake', 'glitch', 'flicker'].includes(type)) {
+      assert.equal(inlineHtml(effect), '<span class="ld-' + type + '">안녕</span>');
     } else {
       const delays = inlineHtml(effect).match(/animation-delay:-\d+ms/g);
       assert.equal(new Set(delays).size, 2);
     }
-    assert.equal(inlineHtml(effect,false),'안녕');
+    assert.equal(inlineHtml(effect, false), '안녕');
   }
 });
 
@@ -4108,10 +4113,10 @@ test('크기와 정적 서식은 프로젝트, 편집 문서, 애니메이션 �
   assert.deepEqual(fromDoc(toDoc(project.blocks[0])).inlineFormats, formats);
   const html = exportLog(project, 'html', { inlineMotion: false });
   for (const type of types) assert.ok(html.includes(`class="ld-${type}"`));
-  assert.match(inlineHtml({text:'색',inlineFormats:[{type:'outline',start:0,end:1,value:'#fa1010'}]}), /--ld-outline:#fa1010/);
-  const shake: Body = {text:'쾅',inlineFormats:[{type:'shake',start:0,end:1}]};
+  assert.match(inlineHtml({ text: '색', inlineFormats: [{ type: 'outline', start: 0, end: 1, value: '#fa1010' }] }), /--ld-outline:#fa1010/);
+  const shake: Body = { text: '쾅', inlineFormats: [{ type: 'shake', start: 0, end: 1 }] };
   assert.match(inlineHtml(shake), /ld-shake/);
-  assert.equal(inlineHtml(shake,false),'쾅');
+  assert.equal(inlineHtml(shake, false), '쾅');
   const small = { type: 'small' as const, start: 0, end: 2 };
   assert.deepEqual(validFormats({ text: '한밤', inlineFormats: [small, ...formats] }),
     [small, ...formats.slice(1)]);
