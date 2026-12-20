@@ -5,6 +5,45 @@ import type { MergeSeparatorMode, SplitMode } from './presentation.ts';
 
 export const PAGE_SIZE = 1000;
 
+export function cloneBlockForPaste(
+  block: Block,
+  newId: string = crypto.randomUUID(),
+): Block {
+  const clone: Block = {
+    ...block,
+    id: newId,
+    ...(block.inlineFormats
+      ? { inlineFormats: block.inlineFormats.map((f) => ({ ...f })) }
+      : {}),
+    ...(block.diceFormats
+      ? { diceFormats: block.diceFormats.map((f) => ({ ...f })) }
+      : {}),
+    ...(block.nodeData ? { nodeData: { ...block.nodeData } } : {}),
+    ...(block.styleIds ? { styleIds: [...block.styleIds] } : {}),
+  };
+  delete clone.sourceIndex;
+  delete clone.sourceFileIndex;
+  if (clone.sourceType === 'system') delete clone.speaker;
+  return clone;
+}
+
+export function insertClonedBlocks(
+  blocks: Block[],
+  sourceSnapshots: Block[],
+  targetId: string,
+  after: boolean,
+  idFactory: () => string = () => crypto.randomUUID(),
+): { blocks: Block[]; insertedIds: string[] } {
+  if (!sourceSnapshots.length) return { blocks, insertedIds: [] };
+  const targetIndex = blocks.findIndex((b) => b.id === targetId);
+  if (targetIndex < 0) return { blocks, insertedIds: [] };
+  const clones = sourceSnapshots.map((b) => cloneBlockForPaste(b, idFactory()));
+  const insertAt = after ? targetIndex + 1 : targetIndex;
+  const next = [...blocks];
+  next.splice(insertAt, 0, ...clones);
+  return { blocks: next, insertedIds: clones.map((c) => c.id) };
+}
+
 function splitQuotes(text: string): string[] {
   const pairs: Record<string, string> = {
     '"': '"',

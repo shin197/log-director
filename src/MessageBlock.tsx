@@ -85,6 +85,7 @@ export function MessageBlock({
   setEditing,
   selected,
   cut = false,
+  copied = false,
   cutMode = false,
   pasteIndicator,
   onPasteHover,
@@ -154,6 +155,7 @@ export function MessageBlock({
   setEditing: (v: boolean) => void;
   selected: boolean;
   cut?: boolean;
+  copied?: boolean;
   cutMode?: boolean;
   pasteIndicator?: 'before' | 'after';
   onPasteHover?: (after: boolean) => void;
@@ -387,7 +389,7 @@ export function MessageBlock({
         data-message-id={b.id}
         tabIndex={0}
         aria-label={`${cSec.name || '섹션'} (접힌 섹션, ${collapsedSectionSummary.totalCount}개 메시지)`}
-        className={`log-message section-collapsed-card ${selected ? 'selected' : ''} ${scene ? 'has-scene' : ''} ${cut ? 'is-cut' : ''} ${bulkTarget ? 'bulk-target' : ''} ${dropClass}`}
+        className={`log-message section-collapsed-card ${selected ? 'selected' : ''} ${scene ? 'has-scene' : ''} ${cut ? 'is-cut' : ''} ${copied ? 'is-copied' : ''} ${bulkTarget ? 'bulk-target' : ''} ${dropClass}`}
         draggable={!bulkDisabled && !cutMode}
         onDragStart={(e) => {
           if (bulkDisabled || cutMode) return;
@@ -534,7 +536,7 @@ export function MessageBlock({
     <article
       ref={needsSlotWrap ? undefined : itemRef}
       data-message-id={needsSlotWrap ? undefined : b.id}
-      className={`log-message ${isSystem ? 'system' : ''} ${specialNode ? `log-node log-node-${nodeType}` : ''} ${hideAvatar ? 'no-avatar' : ''} ${selected ? 'selected' : ''} ${scene ? 'has-scene' : ''} ${section ? 'in-section' : ''} ${hasStartHandle ? 'is-section-start' : ''} ${hasEndHandle ? 'is-section-end' : ''} ${cut ? 'is-cut' : ''} ${isEditing ? 'editing' : ''} ${isBulk ? 'bulk-rep' : ''} ${bulkTarget ? 'bulk-target' : ''} ${onJump ? 'has-jump' : ''} ${searchMatch ? 'search-match' : ''} ${dropClass}`}
+      className={`log-message ${isSystem ? 'system' : ''} ${specialNode ? `log-node log-node-${nodeType}` : ''} ${hideAvatar ? 'no-avatar' : ''} ${selected ? 'selected' : ''} ${scene ? 'has-scene' : ''} ${section ? 'in-section' : ''} ${hasStartHandle ? 'is-section-start' : ''} ${hasEndHandle ? 'is-section-end' : ''} ${cut ? 'is-cut' : ''} ${copied ? 'is-copied' : ''} ${isEditing ? 'editing' : ''} ${isBulk ? 'bulk-rep' : ''} ${bulkTarget ? 'bulk-target' : ''} ${onJump ? 'has-jump' : ''} ${searchMatch ? 'search-match' : ''} ${dropClass}`}
       style={articlePanelStyle}
       draggable={!isEditing && !bulkDisabled && !cutMode}
       onDragStart={(e) => {

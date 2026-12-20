@@ -66,6 +66,7 @@ import {
 } from './bulkEdit.ts';
 import {
   compileQuery,
+  compileQueryUnion,
   formatChipDisplay,
   formatChipToken,
   moveBlocks,
@@ -685,7 +686,14 @@ test('이전 null 시스템 화자는 불러올 때 키 제거', () => {
   );
 });
 
-import { splitBlock, mergeConsecutive, PAGE_SIZE, resolveMergeSeparator } from './logOperations.ts';
+import {
+  cloneBlockForPaste,
+  insertClonedBlocks,
+  splitBlock,
+  mergeConsecutive,
+  PAGE_SIZE,
+  resolveMergeSeparator,
+} from './logOperations.ts';
 test('연속 병합은 화자와 채널 경계를 지키고 첫 표정과 시각을 유지', () => {
   const p = parse(
     JSON.stringify({
@@ -4556,4 +4564,136 @@ test('파일 시스템 직접 연결(Ctrl+S 덮어쓰기 · Ctrl+Shift+S 다른 
   }
   assert.equal(downloads.length, 1);
   assert.equal(downloads[0].name, 'fallback.project.json');
+});
+
+test('내보내기 다중 OR 필터(compileQueryUnion 및 exportLog filters 옵션)', () => {
+  const proj = parse(
+    JSON.stringify({
+      messages: [
+        { speaker: '제타', text: '전투 개시', channelName: '메인' },
+        { speaker: '알파', text: '잡담 중', channelName: '잡담' },
+        { speaker: 'GM', text: '판정 성공', diceResult: '1D100<=50', channelName: '메인' },
+        { type: 'system', text: '시스템 알림', channelName: '시스템' },
+      ],
+    }),
+    'or-export.json',
+  );
+
+  // 1) 빈 목록/유효하지 않은 필터만 있으면 null 반환
+  assert.equal(compileQueryUnion([], proj.characters, proj.scenes, proj.blocks), null);
+  assert.equal(
+    compileQueryUnion(['   ', 'invalid:field'], proj.characters, proj.scenes, proj.blocks),
+    null,
+  );
+
+  // 2) 여러 필터를 OR(합집합)로 결합해 원래 순서를 유지하며 중복 없이 추출
+  const jsonOut = JSON.parse(
+    exportLog(proj, 'json', {
+      filters: ['from:제타', 'is:dice'],
+    }),
+  );
+  assert.deepEqual(
+    jsonOut.messages.map((m: { text: string }) => m.text),
+    ['전투 개시', '판정 성공'],
+  );
+
+  // 3) filters + query 함께 전달 시 합집합(OR)으로 결합, 겹치는 항목 중복 제거
+  const combinedOut = JSON.parse(
+    exportLog(proj, 'json', {
+      filters: ['from:제타', 'in:메인'],
+      query: 'is:system',
+    }),
+  );
+  assert.deepEqual(
+    combinedOut.messages.map((m: { text: string }) => m.text),
+    ['전투 개시', '판정 성공', '시스템 알림'],
+  );
+
+  // 4) 유효한 필터인데 일치 결과가 0건이면 전체를 반환하지 않고 0건으로 출력
+  const emptyOut = JSON.parse(
+    exportLog(proj, 'json', {
+      filters: ['from:존재하지않는화자'],
+    }),
+  );
+  assert.equal(emptyOut.messageCount, 0);
+  assert.deepEqual(emptyOut.messages, []);
+
+  // 5) TXT/HTML 포맷에도 동일하게 적용
+  const txtOut = exportLog(proj, 'txt', { filters: ['from:알파', 'is:system'] });
+  assert.ok(txtOut.includes('잡담 중'));
+  assert.ok(txtOut.includes('시스템 알림'));
+  assert.ok(!txtOut.includes('전투 개시'));
+});
+
+test('메시지 복제(cloneBlockForPaste · insertClonedBlocks): 새 ID, 원본 위치 제거, 시스템 speaker 미생성, 깊은 복사 및 반복 붙여넣기', () => {
+  const normal: Block = {
+    id: 'orig-1',
+    characterId: 'char-a',
+    speaker: '아델',
+    sourceType: 'normal',
+    sourceIndex: 3,
+    sourceFileIndex: 1,
+    text: '반갑습니다',
+    diceResult: '1D100<=50',
+    inlineFormats: [{ type: 'bold', start: 0, end: 2 }],
+    diceFormats: [{ type: 'italic', start: 0, end: 5 }],
+    styleIds: ['style-1'],
+    nodeType: 'message',
+  };
+  const system: Block = {
+    id: 'orig-sys',
+    characterId: SYSTEM_CHARACTER_ID,
+    sourceType: 'system',
+    sourceIndex: 4,
+    text: '성공',
+    diceResult: '',
+  };
+  const divider: Block = {
+    id: 'orig-div',
+    text: '구분',
+    diceResult: '',
+    nodeType: 'divider',
+    nodeData: { dividerStyle: 'solid', spacerHeight: 24, spacerUnit: 'px' },
+  };
+
+  let seq = 0;
+  const nextId = () => `copy-${++seq}`;
+  const base = [normal, system, divider];
+
+  // 1) 단독 복제 검증
+  const clonedNormal = cloneBlockForPaste(normal, 'single-copy');
+  assert.equal(clonedNormal.id, 'single-copy');
+  assert.equal(clonedNormal.characterId, 'char-a');
+  assert.equal('sourceIndex' in clonedNormal, false);
+  assert.equal('sourceFileIndex' in clonedNormal, false);
+  clonedNormal.inlineFormats![0].end = 4;
+  clonedNormal.styleIds!.push('style-2');
+  assert.equal(normal.inlineFormats![0].end, 2);
+  assert.deepEqual(normal.styleIds, ['style-1']);
+
+  const clonedSys = cloneBlockForPaste(system, 'sys-copy');
+  assert.equal(clonedSys.sourceType, 'system');
+  assert.equal('speaker' in clonedSys, false);
+  assert.equal('sourceIndex' in clonedSys, false);
+
+  // 2) 첫 번째 붙여넣기 (divider 뒤)
+  const snapshots = [normal, system];
+  const r1 = insertClonedBlocks(base, snapshots, 'orig-div', true, nextId);
+  assert.deepEqual(r1.insertedIds, ['copy-1', 'copy-2']);
+  assert.deepEqual(
+    r1.blocks.map((b) => b.id),
+    ['orig-1', 'orig-sys', 'orig-div', 'copy-1', 'copy-2'],
+  );
+  // 원본 배열 불변
+  assert.equal(base.length, 3);
+
+  // 3) 같은 스냅샷으로 두 번째 반복 붙여넣기 (orig-1 앞)
+  const r2 = insertClonedBlocks(r1.blocks, snapshots, 'orig-1', false, nextId);
+  assert.deepEqual(r2.insertedIds, ['copy-3', 'copy-4']);
+  assert.deepEqual(
+    r2.blocks.map((b) => b.id),
+    ['copy-3', 'copy-4', 'orig-1', 'orig-sys', 'orig-div', 'copy-1', 'copy-2'],
+  );
+  assert.equal('speaker' in r2.blocks[1], false);
+  assert.equal(r2.blocks[0].characterId, 'char-a');
 });

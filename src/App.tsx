@@ -12,7 +12,12 @@ import {
 } from './keyboardNavigation';
 import { Composer, type EyedropPayload } from './Composer';
 import { OperationDialog, type Operation } from './OperationDialog';
-import { splitBlock, mergeConsecutive, resolveMergeSeparator } from './logOperations';
+import {
+  insertClonedBlocks,
+  splitBlock,
+  mergeConsecutive,
+  resolveMergeSeparator,
+} from './logOperations';
 import { useVirtualScroll } from './useVirtualScroll';
 import { ToastHost, notifyError, AppErrorBoundary } from './Toast';
 import { ImageLoupeOverlay } from './ImageLoupeOverlay';
@@ -168,9 +173,13 @@ function App() {
   const [bulkEdit, setBulkEdit] = useState<BulkEditState | null>(null);
   const [bulkReplaceOpen, setBulkReplaceOpen] = useState(false);
   const [cutIds, setCutIds] = useState<Set<string> | null>(null);
+  const [copyState, setCopyState] = useState<{ ids: Set<string>; blocks: Block[] } | null>(
+    null,
+  );
   const [pasteTarget, setPasteTarget] = useState<{ id: string; after: boolean } | null>(
     null,
   );
+  const isTransferMode = Boolean(cutIds || copyState);
   const [eyedrop, setEyedrop] = useState<EyedropPayload | null>(null);
   const [composerFocusRequest, setComposerFocusRequest] = useState(0);
   const [channelFilter, setChannelFilter] = useState<string>(CHANNEL_FILTER_ALL);
@@ -501,7 +510,7 @@ function App() {
   }
 
   function requestOperation(op: Operation, options: boolean) {
-    if (cutIds || bulkEdit) return;
+    if (isTransferMode || bulkEdit) return;
     if (op.kind === 'merge' && selected.size < 2) return setNotice('병합할 메시지를 두 개 이상 선택하세요.');
     if (op.kind === 'split' && !op.draft && !selected.size) return setNotice('분할할 메시지를 선택하세요.');
     if (options) setOperation(op);
@@ -517,7 +526,7 @@ function App() {
         r.blockIds.has(id) &&
         id !== r.section.startMessageId,
     );
-    if (collapsedOwner && !cutIds) {
+    if (collapsedOwner && !isTransferMode) {
       commit({
         ...p,
         sections: setSectionCollapsed(
@@ -533,13 +542,13 @@ function App() {
     setEditingId(null);
     setBulkEdit(null);
     const targetId =
-      collapsedOwner && cutIds ? collapsedOwner.section.startMessageId : id;
+      collapsedOwner && isTransferMode ? collapsedOwner.section.startMessageId : id;
     setSelected(new Set([targetId]));
-    if (cutIds) setPasteTarget({ id: targetId, after: true });
+    if (isTransferMode) setPasteTarget({ id: targetId, after: true });
     pendingFocus.current = { id: targetId, direction: 1, center: true };
     const nextVis = buildVisibleTimelineWithCollapsedSections(
       channelScopedBlocks,
-      collapsedOwner && !cutIds
+      collapsedOwner && !isTransferMode
         ? sectionRanges.map((r) =>
           r.section.id === collapsedOwner.section.id
             ? { ...r, section: { ...r.section, collapsed: undefined } }
@@ -568,7 +577,7 @@ function App() {
         r.blockIds.has(targetBlock.id) &&
         targetBlock.id !== r.section.startMessageId,
     );
-    if (collapsedOwner && !cutIds) {
+    if (collapsedOwner && !isTransferMode) {
       commit({
         ...p,
         sections: setSectionCollapsed(
@@ -588,7 +597,7 @@ function App() {
       setEditingId(null);
       setBulkEdit(null);
       setSelected(new Set([targetBlock.id]));
-      if (cutIds) setPasteTarget({ id: targetBlock.id, after: true });
+      if (isTransferMode) setPasteTarget({ id: targetBlock.id, after: true });
       pendingFocus.current = { id: targetBlock.id, direction: 1, center: true };
       const scopedIndex = channelScopedBlocks.findIndex((b) => b.id === targetBlock.id);
       if (scopedIndex < 0 && channelFilter !== CHANNEL_FILTER_ALL) {
@@ -607,7 +616,7 @@ function App() {
       setEditingId(null);
       setBulkEdit(null);
       setSelected(new Set([targetBlock.id]));
-      if (cutIds) setPasteTarget({ id: targetBlock.id, after: true });
+      if (isTransferMode) setPasteTarget({ id: targetBlock.id, after: true });
       pendingFocus.current = { id: targetBlock.id, direction: 1, center: true };
       scrollToIndex(visibleIndex, 'center');
       setNotice(`#${targetLine} 메시지로 이동했습니다.`);
@@ -626,7 +635,7 @@ function App() {
     setEditingId(null);
     setBulkEdit(null);
     setSelected(new Set([scene.messageId]));
-    if (cutIds) setPasteTarget({ id: scene.messageId, after: true });
+    if (isTransferMode) setPasteTarget({ id: scene.messageId, after: true });
     pendingFocus.current = { id: scene.messageId, direction: 1, top: true };
     scrollToIndex(targetIndex, 'start');
     setNotice(`‘${scene.name || '장면'}’ 장면으로 이동했습니다.`);
@@ -649,14 +658,14 @@ function App() {
     setEditingId(null);
     setBulkEdit(null);
     setSelected(new Set([section.startMessageId]));
-    if (cutIds) setPasteTarget({ id: section.startMessageId, after: true });
+    if (isTransferMode) setPasteTarget({ id: section.startMessageId, after: true });
     pendingFocus.current = { id: section.startMessageId, direction: 1, top: true };
     scrollToIndex(targetIndex, 'start');
     setNotice(`‘${section.name || '섹션'}’ 섹션으로 이동했습니다.`);
   }
 
   function bookmarkMessage(messageId: string) {
-    if (cutIds || bulkEdit) return;
+    if (isTransferMode || bulkEdit) return;
     setEditingId(null);
     const existing = normalizeScenes(p.scenes, p.blocks).find(
       (s) => s.messageId === messageId,
@@ -720,6 +729,7 @@ function App() {
     setBulkEdit(null);
     setBulkReplaceOpen(false);
     setCutIds(null);
+    setCopyState(null);
     setPasteTarget(null);
     pendingFocus.current = null;
   }
@@ -785,6 +795,7 @@ function App() {
   function startCutMode() {
     if (!selected.size || editingId || bulkEdit || cutIds) return;
     const ids = new Set(selected);
+    setCopyState(null);
     setCutIds(ids);
     setReplaceOpen(false);
     const anchorId = cursorId.current ?? [...selected].at(-1) ?? null;
@@ -800,22 +811,66 @@ function App() {
     setNotice('오려붙이기를 취소했습니다.');
   }
 
-  function executePaste(targetId?: string, after?: boolean) {
-    if (!cutIds || !cutIds.size) return;
-    let resolvedId =
-      targetId ?? pasteTarget?.id ?? cursorId.current ?? [...selected].at(-1);
-    const resolvedAfter = after ?? pasteTarget?.after ?? true;
-    if (!resolvedId) return;
-    if (resolvedAfter && collapsedSummaryByBlockId.has(resolvedId)) {
-      resolvedId = collapsedSummaryByBlockId.get(resolvedId)!.endBlockId;
-    }
-    const count = cutIds.size;
-    const blocks = moveBlocks(p.blocks, cutIds, resolvedId, resolvedAfter);
-    if (blocks !== p.blocks) commit({ ...p, blocks });
-    setSelected(new Set(cutIds));
-    setCutIds(null);
+  function startCopyMode() {
+    if (!selected.size || editingId || bulkEdit || cutIds) return;
+    const snapshots = p.blocks.filter((b) => selected.has(b.id));
+    if (!snapshots.length) return;
+    const ids = new Set(snapshots.map((b) => b.id));
+    setCopyState({ ids, blocks: snapshots });
+    setReplaceOpen(false);
+    const anchorId = cursorId.current ?? [...ids].at(-1) ?? null;
+    setPasteTarget(anchorId ? { id: anchorId, after: true } : null);
+    setNotice(
+      `${ids.size}개 블록을 복사했습니다. 붙여넣을 위치에서 Ctrl+V 또는 ‘이 곳에 붙여넣기’를 누르세요. (Esc로 종료)`,
+    );
+  }
+
+  function cancelCopyMode() {
+    setCopyState(null);
     setPasteTarget(null);
-    setNotice(`${count}개 블록을 붙여넣었습니다.`);
+    setNotice('복사 모드를 종료했습니다.');
+  }
+
+  function executePaste(targetId?: string, after?: boolean) {
+    if (cutIds && cutIds.size) {
+      let resolvedId =
+        targetId ?? pasteTarget?.id ?? cursorId.current ?? [...selected].at(-1);
+      const resolvedAfter = after ?? pasteTarget?.after ?? true;
+      if (!resolvedId) return;
+      if (resolvedAfter && collapsedSummaryByBlockId.has(resolvedId)) {
+        resolvedId = collapsedSummaryByBlockId.get(resolvedId)!.endBlockId;
+      }
+      const count = cutIds.size;
+      const blocks = moveBlocks(p.blocks, cutIds, resolvedId, resolvedAfter);
+      if (blocks !== p.blocks) commit({ ...p, blocks });
+      setSelected(new Set(cutIds));
+      setCutIds(null);
+      setPasteTarget(null);
+      setNotice(`${count}개 블록을 붙여넣었습니다.`);
+      return;
+    }
+    if (copyState && copyState.blocks.length) {
+      let resolvedId =
+        targetId ?? pasteTarget?.id ?? cursorId.current ?? [...selected].at(-1);
+      const resolvedAfter = after ?? pasteTarget?.after ?? true;
+      if (!resolvedId) return;
+      if (resolvedAfter && collapsedSummaryByBlockId.has(resolvedId)) {
+        resolvedId = collapsedSummaryByBlockId.get(resolvedId)!.endBlockId;
+      }
+      const { blocks, insertedIds } = insertClonedBlocks(
+        p.blocks,
+        copyState.blocks,
+        resolvedId,
+        resolvedAfter,
+      );
+      if (!insertedIds.length) return;
+      commit({ ...p, blocks });
+      setSelected(new Set(insertedIds));
+      setPasteTarget({ id: insertedIds[insertedIds.length - 1], after: true });
+      setNotice(
+        `${insertedIds.length}개 블록을 복제해 붙여넣었습니다. (계속 붙여넣거나 Esc로 종료)`,
+      );
+    }
   }
 
   function undo() {
@@ -935,7 +990,7 @@ function App() {
         return;
       }
       if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'h') {
-        if (cutIds) return;
+        if (isTransferMode) return;
         e.preventDefault();
         if (!e.repeat) {
           setJumpOpen(false);
@@ -945,7 +1000,7 @@ function App() {
         return;
       }
       if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'g') {
-        if (cutIds || bulkEdit) return;
+        if (isTransferMode || bulkEdit) return;
         e.preventDefault();
         if (!e.repeat) {
           setReplaceOpen(false);
@@ -961,6 +1016,10 @@ function App() {
         }
         if (cutIds) {
           cancelCutMode();
+          return;
+        }
+        if (copyState) {
+          cancelCopyMode();
           return;
         }
         if (bulkEdit) {
@@ -984,12 +1043,29 @@ function App() {
         e.isComposing
       )
         return;
+      if (
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey &&
+        (e.code === 'KeyC' || e.key.toLowerCase() === 'c')
+      ) {
+        const targetId = cursorId.current ?? [...selected][0];
+        const targetBlock = targetId
+          ? p.blocks.find((b) => b.id === targetId)
+          : undefined;
+        if (targetBlock) {
+          e.preventDefault();
+          eyedropBlock(targetBlock);
+        }
+        return;
+      }
       if (!e.metaKey && e.ctrlKey !== e.altKey && (e.code === 'KeyD' || e.key.toLowerCase() === 'd')) {
         e.preventDefault();
         if (!e.repeat && !helpOpen) requestOperation(e.ctrlKey ? { kind: 'merge' } : { kind: 'split' }, e.shiftKey);
         return;
       }
-      if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey && !cutIds) {
+      if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey && !isTransferMode) {
         e.preventDefault();
         setComposerFocusRequest((n) => n + 1);
         return;
@@ -1000,6 +1076,23 @@ function App() {
           if (key === 'v') {
             e.preventDefault();
             executePaste();
+            return;
+          }
+          if (key === 'a') {
+            e.preventDefault();
+            setSelected(new Set(filteredBlocks.map((b) => b.id)));
+          }
+          return;
+        }
+        if (copyState) {
+          if (key === 'v') {
+            e.preventDefault();
+            executePaste();
+            return;
+          }
+          if (key === 'c' && !e.shiftKey && !window.getSelection()?.toString() && selected.size) {
+            e.preventDefault();
+            startCopyMode();
             return;
           }
           if (key === 'a') {
@@ -1029,16 +1122,10 @@ function App() {
           }
           return;
         }
-        if (key === 'c' && !e.shiftKey && !window.getSelection()?.toString()) {
-          const targetId = cursorId.current ?? [...selected][0];
-          const targetBlock = targetId
-            ? p.blocks.find((b) => b.id === targetId)
-            : undefined;
-          if (targetBlock) {
-            e.preventDefault();
-            eyedropBlock(targetBlock);
-            return;
-          }
+        if (key === 'c' && !e.shiftKey && !window.getSelection()?.toString() && selected.size) {
+          e.preventDefault();
+          startCopyMode();
+          return;
         }
         if (key === 'x' && selected.size) {
           e.preventDefault();
@@ -1068,14 +1155,14 @@ function App() {
       }
       if (target.closest('button')) return;
       if (e.key === 'Delete') {
-        if (cutIds) return;
+        if (isTransferMode) return;
         if (selected.size) e.preventDefault();
         deleteSelected();
         return;
       }
       const arrow = e.key === 'ArrowUp' || e.key === 'ArrowDown';
       if (e.altKey && arrow) {
-        if (cutIds) return;
+        if (isTransferMode) return;
         const id = cursorId.current ?? [...selected].at(-1);
         if (!id || !selected.has(id)) return;
         e.preventDefault();
@@ -1193,7 +1280,7 @@ function App() {
       selectionAnchor.current = { id: next.id, selected: true };
       pendingFocus.current = { id: next.id, direction: next.direction };
       setSelectedRaw(syncedNav);
-      if (cutIds) {
+      if (isTransferMode) {
         const beforeFirst = e.key === 'Home' || (e.key === 'ArrowUp' && next.index === 0);
         setPasteTarget({ id: next.id, after: !beforeFirst });
       }
@@ -1207,6 +1294,7 @@ function App() {
     editingId,
     bulkEdit,
     cutIds,
+    copyState,
     pasteTarget,
     scrollToIndex,
     past,
@@ -1573,7 +1661,7 @@ function App() {
       ? { id: cursorId.current, selected: true }
       : null;
     setSelectedRaw(synced);
-    if (cutIds && cursorId.current) {
+    if (isTransferMode && cursorId.current) {
       setPasteTarget({ id: cursorId.current, after: true });
     }
     if (res.action === 'replaced') {
@@ -1621,6 +1709,8 @@ function App() {
         ? 'settings'
         : cutIds
           ? 'log-cut'
+          : copyState
+            ? 'log-copy'
           : bulkEdit
             ? 'log-bulk'
             : editingId
@@ -1638,7 +1728,7 @@ function App() {
               <button
                 type="button"
                 key={name}
-                disabled={!!cutIds && name !== '로그'}
+                disabled={isTransferMode && name !== '로그'}
                 aria-pressed={tab === name}
                 onClick={() => setTab(name)}
               >
@@ -1662,7 +1752,7 @@ function App() {
             aria-label="프로젝트 제목"
             title="프로젝트 제목 편집"
             placeholder="제목 없는 로그"
-            disabled={!!cutIds}
+            disabled={isTransferMode}
             value={p.title}
             onChange={(e) => commit({ ...p, title: e.target.value })}
           />
@@ -1937,7 +2027,7 @@ function App() {
               <button
                 type="button"
                 className="compact-btn"
-                disabled={!past.length || !!bulkEdit || !!cutIds}
+                disabled={!past.length || !!bulkEdit || isTransferMode}
                 onClick={undo}
                 title="되돌리기 (Ctrl+Z)"
               >
@@ -1946,7 +2036,7 @@ function App() {
               <button
                 type="button"
                 className="compact-btn"
-                disabled={!future.length || !!bulkEdit || !!cutIds}
+                disabled={!future.length || !!bulkEdit || isTransferMode}
                 onClick={redo}
                 title="다시 하기 (Ctrl+Y / Ctrl+Shift+Z)"
               >
@@ -1973,7 +2063,24 @@ function App() {
                 </button>
               )}
 
-              {(selectedCount > 0 || !!cutIds) && (
+              {(selectedCount > 0 || !!copyState) && !cutIds && (
+                <button
+                  type="button"
+                  className="compact-btn"
+                  disabled={(!selected.size && !copyState) || !!bulkEdit || !!editingId}
+                  aria-pressed={!!copyState}
+                  onClick={() => (copyState ? cancelCopyMode() : startCopyMode())}
+                  title={
+                    copyState
+                      ? '복사 모드 종료 (Esc)'
+                      : '선택한 메시지 복사 (Ctrl+C · Ctrl+V 반복 붙여넣기)'
+                  }
+                >
+                  {copyState ? '복사 취소' : '복사'}
+                </button>
+              )}
+
+              {(selectedCount > 0 || !!cutIds) && !copyState && (
                 <button
                   type="button"
                   className="compact-btn"
@@ -1989,7 +2096,7 @@ function App() {
               )}
 
               {/* 일괄 편집 및 연속 병합 */}
-              {(canStartBulkEdit || !!bulkEdit) && !cutIds && (
+              {(canStartBulkEdit || !!bulkEdit) && !isTransferMode && (
                 <>
                   <button
                     type="button"
@@ -2005,7 +2112,7 @@ function App() {
                   </>}
                 </>
               )}
-              {selectedCount > 0 && !bulkEdit && !editingId && !cutIds && sectionSelectionCheck.ok && <>
+              {selectedCount > 0 && !bulkEdit && !editingId && !isTransferMode && sectionSelectionCheck.ok && <>
                 <button type="button" className="compact-btn" title="분할 (Alt+D)" onClick={() => requestOperation({ kind: 'split' }, false)}>분할</button>
                 <button
                   type="button"
@@ -2024,7 +2131,7 @@ function App() {
               </>}
 
               {/* 치환: 메시지 선택 시 나타남 */}
-              {(selectedCount > 0 || !!bulkEdit) && !cutIds && (
+              {(selectedCount > 0 || !!bulkEdit) && !isTransferMode && (
                 <button
                   type="button"
                   className="compact-btn"
@@ -2040,7 +2147,7 @@ function App() {
               )}
 
               {/* 삭제: 메시지 선택 시 나타남 */}
-              {(selectedCount > 0 || !!bulkEdit) && !cutIds && (
+              {(selectedCount > 0 || !!bulkEdit) && !isTransferMode && (
                 <button
                   type="button"
                   className="compact-btn danger"
@@ -2363,9 +2470,9 @@ function App() {
                           characters={p.characters}
                           channels={channels}
                           display={p.display}
-                          editing={!bulkEdit && !cutIds && editingId === b.id}
+                          editing={!bulkEdit && !isTransferMode && editingId === b.id}
                           setEditing={(value) => {
-                            if (bulkEdit || cutIds) return;
+                            if (bulkEdit || isTransferMode) return;
                             if (value) {
                               setEditingSceneId(null);
                               setEditingSectionId(null);
@@ -2374,16 +2481,17 @@ function App() {
                           }}
                           selected={isBulkTarget || (!bulkEdit && selected.has(b.id))}
                           cut={!!cutIds?.has(b.id)}
-                          cutMode={!!cutIds}
+                          copied={!!copyState?.ids.has(b.id)}
+                          cutMode={isTransferMode}
                           pasteIndicator={
-                            cutIds && pasteTarget?.id === b.id
+                            isTransferMode && pasteTarget?.id === b.id
                               ? pasteTarget.after
                                 ? 'after'
                                 : 'before'
                               : undefined
                           }
                           onPasteHover={
-                            cutIds
+                            isTransferMode
                               ? (after) =>
                                 setPasteTarget((prev) =>
                                   prev?.id === b.id && prev.after === after
@@ -2393,7 +2501,7 @@ function App() {
                               : undefined
                           }
                           onPasteHere={
-                            cutIds ? (after) => executePaste(b.id, after) : undefined
+                            isTransferMode ? (after) => executePaste(b.id, after) : undefined
                           }
                           bulkTarget={isBulkTarget && !isBulkRep}
                           bulkDisabled={!!bulkEdit && !isBulkRep}
@@ -2451,7 +2559,7 @@ function App() {
                             handleSectionBoundaryDrop(b.id, payload, after)
                           }
                           onBookmark={
-                            !bulkEdit && !cutIds ? () => bookmarkMessage(b.id) : undefined
+                            !bulkEdit && !isTransferMode ? () => bookmarkMessage(b.id) : undefined
                           }
                           toggle={(keys: SelectionKeys) => {
                             if (bulkEdit) return;
@@ -2470,7 +2578,7 @@ function App() {
                             cursorId.current = b.id;
                             selectionAnchor.current = next.anchor;
                             setSelectedRaw(synced);
-                            if (cutIds) setPasteTarget({ id: b.id, after: true });
+                            if (isTransferMode) setPasteTarget({ id: b.id, after: true });
                           }}
                           onSplit={(draft, cursor, options) => requestOperation({ kind: 'split', draft, cursor }, options)}
                           save={(next) => commit(saveEditedBlock(p, next))}
@@ -2484,7 +2592,7 @@ function App() {
                             );
                           }}
                           drop={(id, after) => {
-                            if (bulkEdit || cutIds) return;
+                            if (bulkEdit || isTransferMode) return;
                             const draggedCollapsed = collapsedSummaryByBlockId.get(id);
                             let movingIds: Set<string>;
                             if (selected.has(id) && selected.size > 1) {
@@ -2541,7 +2649,7 @@ function App() {
                 characters={p.characters ?? []}
                 channels={channels}
                 send={addMessage}
-                disabled={!!cutIds || !!bulkEdit}
+                disabled={isTransferMode || !!bulkEdit}
                 eyedrop={eyedrop}
                 focusRequest={composerFocusRequest}
                 autoWrapQuotes={p.display?.autoWrapQuotes ?? true}
@@ -2559,7 +2667,7 @@ function App() {
               activeMessageId={cursorId.current ?? [...selected].at(-1) ?? null}
               selectedIds={bulkEdit ? bulkEdit.selectedIds : selected}
               canAddFromSelection={
-                !cutIds && !bulkEdit && !editingId && sectionSelectionCheck.ok
+                !isTransferMode && !bulkEdit && !editingId && sectionSelectionCheck.ok
               }
               addSectionTitle={
                 sectionSelectionCheck.ok

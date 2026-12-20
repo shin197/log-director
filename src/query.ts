@@ -599,6 +599,37 @@ export function compileQuery(
   return (b) => checks.every((check) => check(b));
 }
 
+/**
+ * 여러 검색 필터 문자열을 OR(합집합)로 결합해 단일 판별 함수를 반환합니다.
+ * 유효한 필터가 없으면 null을 반환합니다.
+ */
+export function compileQueryUnion(
+  filters: string[],
+  characters?: Character[],
+  scenes?: Scene[],
+  blocks?: Block[],
+  styleCards?: StyleCard[],
+): ((b: Block) => boolean) | null {
+  const predicates: ((b: Block) => boolean)[] = [];
+  for (const raw of filters) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const sanitized = sanitizeLiveQuery(trimmed);
+    if (!sanitized) continue;
+    try {
+      predicates.push(compileQuery(sanitized, characters, scenes, blocks, styleCards));
+    } catch {
+      try {
+        predicates.push(compileQuery(trimmed, characters, scenes, blocks, styleCards));
+      } catch {
+        // 유효하지 않은 필터는 건너뜀
+      }
+    }
+  }
+  if (predicates.length === 0) return null;
+  return (b: Block) => predicates.some((fn) => fn(b));
+}
+
 export function moveBlocks(
   blocks: Block[],
   ids: Set<string>,

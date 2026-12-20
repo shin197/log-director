@@ -5,6 +5,7 @@ export type HelpContext =
   | 'log-editing'
   | 'log-bulk'
   | 'log-cut'
+  | 'log-copy'
   | 'styles'
   | 'settings';
 
@@ -33,7 +34,7 @@ const CONTEXT_CONTENT: Record<
           { key: 'Alt+D / Alt+Shift+D', desc: '선택 메시지 분할 / 분할 옵션' },
           { key: '드래그 / Alt+↑↓', desc: '선택 메시지 순서 이동' },
           {
-            key: 'Alt+클릭 / Ctrl+C',
+            key: 'Alt+클릭 / Alt+C',
             desc: '스포이트: 캐릭터·표정·채널을 채팅창에 복사',
           },
           {
@@ -53,6 +54,10 @@ const CONTEXT_CONTENT: Record<
           {
             key: 'Ctrl+Shift+Enter',
             desc: '다중 선택 일괄 편집',
+          },
+          {
+            key: 'Ctrl+C / Ctrl+V',
+            desc: '메시지 복제 복사 모드 / 반복 붙여넣기 (Esc로 종료)',
           },
           {
             key: 'Ctrl+X / Ctrl+V',
@@ -162,6 +167,30 @@ const CONTEXT_CONTENT: Record<
             desc: '오려둔 상태에서 원하는 목적지를 탐색 가능',
           },
           { key: 'Esc / 오리기 취소', desc: '이동을 취소하고 원래 자리 유지' },
+        ],
+      },
+    ],
+  },
+  'log-copy': {
+    badge: '복사 모드',
+    title: '선택 블록 복제 붙여넣기 도움말',
+    sections: [
+      {
+        title: '위치 지정 및 반복 붙여넣기',
+        items: [
+          {
+            key: '이 곳에 붙여넣기',
+            desc: '대상 메시지 앞 또는 뒤로 복사한 메시지들 복제 삽입',
+          },
+          {
+            key: 'Ctrl+V',
+            desc: '현재 커서 위치 기준으로 붙여넣기 (복사 모드 유지)',
+          },
+          {
+            key: '검색 · 장면/라인 이동',
+            desc: '복사한 상태에서 원하는 목적지를 탐색 가능',
+          },
+          { key: 'Esc / 복사 취소', desc: '복사 모드를 종료하고 일반 편집으로 복귀' },
         ],
       },
     ],

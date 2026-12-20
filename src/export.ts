@@ -3,7 +3,7 @@ import { inlineCss, motionCss, inlineHtml, inlineMarkdown } from './inline.ts';
 import { defaultDisplay, displayTime } from './presentation.ts';
 import { isSafeImageUrl } from './importFormats.ts';
 import { hashDataUri, resolveImageUrl } from './imagePool.ts';
-import { compileQuery, sanitizeLiveQuery } from './query.ts';
+import { compileQueryUnion } from './query.ts';
 import { computeSceneRanges, computeSectionRanges } from './scenes.ts';
 import {
   clampSpacerHeight,
@@ -27,6 +27,7 @@ export type ExportFormat = 'html' | 'txt' | 'json' | 'md';
 
 export type ExportOptions = {
   query?: string;
+  filters?: string[];
   showSystemChannel?: boolean;
   encodeBase64?: boolean;
   urlToBase64?: Record<string, string>;
@@ -85,18 +86,20 @@ export function exportLog(
   const systemBadge = escape(systemBadgeText(charMap.get(SYSTEM_CHARACTER_ID)?.systemBadge));
 
   let targetBlocks = p.blocks;
-  if (options?.query?.trim()) {
-    try {
-      const predicate = compileQuery(
-        sanitizeLiveQuery(options.query),
-        p.characters ?? [],
-        p.scenes ?? [],
-        p.blocks,
-        p.styles?.cards,
-      );
+  const activeFilters = [
+    ...(options?.filters ?? []),
+    ...(options?.query?.trim() ? [options.query] : []),
+  ];
+  if (activeFilters.length > 0) {
+    const predicate = compileQueryUnion(
+      activeFilters,
+      p.characters ?? [],
+      p.scenes ?? [],
+      p.blocks,
+      p.styles?.cards,
+    );
+    if (predicate) {
       targetBlocks = p.blocks.filter(predicate);
-    } catch {
-      // 유효하지 않은 쿼리인 경우 전체 블록 유지
     }
   }
 

@@ -3,9 +3,10 @@ import type { Block, Project } from './core';
 import { exportLog, type ExportFormat } from './export';
 import { collectChannels } from './channels';
 import { resolveImageUrl } from './imagePool';
-import { compileQuery, sanitizeLiveQuery } from './query';
+import { compileQuery, compileQueryUnion } from './query';
 import { computeSceneRanges, computeSectionRanges } from './scenes';
 import { SearchBar } from './SearchBar';
+import { notifyError } from './Toast';
 
 const formats: {
   id: ExportFormat;
@@ -58,6 +59,7 @@ export function ExportDialog({
 }) {
   const [format, setFormat] = useState<ExportFormat>('html');
   const [query, setQuery] = useState('');
+  const [filters, setFilters] = useState<string[]>([]);
   const [showSystemChannel, setShowSystemChannel] = useState(true);
   const [inlineMotion,setInlineMotion]=useState(true);
   const [includeFormats,setIncludeFormats]=useState(false);
@@ -71,21 +73,54 @@ export function ExportDialog({
 
   const channels = useMemo(() => collectChannels(project.blocks), [project.blocks]);
 
+  const activeFilters = useMemo(
+    () => [...filters, ...(query.trim() ? [query.trim()] : [])],
+    [filters, query],
+  );
+  const hasFilter = activeFilters.length > 0;
+
   const filteredBlocks = useMemo(() => {
-    if (!query.trim()) return project.blocks;
+    if (!hasFilter) return project.blocks;
+    const predicate = compileQueryUnion(
+      activeFilters,
+      project.characters ?? [],
+      project.scenes ?? [],
+      project.blocks,
+      project.styles?.cards,
+    );
+    return predicate ? project.blocks.filter(predicate) : project.blocks;
+  }, [
+    project.blocks,
+    project.characters,
+    project.scenes,
+    project.styles?.cards,
+    activeFilters,
+    hasFilter,
+  ]);
+
+  function handleAddFilter() {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      notifyError('추가할 검색 필터 조건을 입력해주세요.');
+      searchInput.current?.focus();
+      return;
+    }
     try {
-      const predicate = compileQuery(
-        sanitizeLiveQuery(query),
+      compileQuery(
+        trimmed,
         project.characters ?? [],
         project.scenes ?? [],
         project.blocks,
         project.styles?.cards,
       );
-      return project.blocks.filter(predicate);
-    } catch {
-      return project.blocks;
+      setFilters((prev) => (prev.includes(trimmed) ? prev : [...prev, trimmed]));
+      setQuery('');
+      searchInput.current?.focus();
+    } catch (err) {
+      notifyError(err);
+      searchInput.current?.focus();
     }
-  }, [project.blocks, project.characters, project.scenes, project.styles?.cards, query]);
+  }
 
   const exportedSceneCount = useMemo(() => {
     const ranges = computeSceneRanges(project.scenes ?? [], project.blocks);
@@ -160,6 +195,7 @@ export function ExportDialog({
     () =>
       exportLog(project, format, {
         query,
+        filters,
         inlineMotion, includeFormats,
         showSystemChannel,
         encodeBase64,
@@ -171,6 +207,7 @@ export function ExportDialog({
       inlineMotion, includeFormats,
       format,
       query,
+      filters,
       showSystemChannel,
       encodeBase64,
       urlToBase64,
@@ -209,7 +246,7 @@ export function ExportDialog({
         <div className="export-heading-left">
           <h2>로그 내보내기</h2>
           <span className="count-pill">
-            {query.trim()
+            {hasFilter
               ? `${filteredBlocks.length.toLocaleString()} / ${project.blocks.length.toLocaleString()}개`
               : `${project.blocks.length.toLocaleString()}개`}{' '}
             · {sizeKb} KB
@@ -225,18 +262,62 @@ export function ExportDialog({
         </button>
       </div>
       <div className="export-filter-bar">
-        <SearchBar
-          inputRef={searchInput}
-          query={query}
-          searchActive={Boolean(query.trim())}
-          blocks={project.blocks}
-          characters={project.characters ?? []}
-          channels={channels}
-          scenes={project.scenes ?? []}
-          styleCards={project.styles?.cards ?? []}
-          onActivate={() => {}}
-          onChangeQuery={setQuery}
-        />
+        <div className="style-filter-adder">
+          <div className="style-filter-searchbar">
+            <SearchBar
+              inputRef={searchInput}
+              query={query}
+              searchActive={hasFilter}
+              blocks={project.blocks}
+              characters={project.characters ?? []}
+              channels={channels}
+              scenes={project.scenes ?? []}
+              styleCards={project.styles?.cards ?? []}
+              onActivate={() => {}}
+              onChangeQuery={setQuery}
+            />
+          </div>
+          <button
+            type="button"
+            className="primary compact-btn export-filter-add-btn"
+            onClick={handleAddFilter}
+            title="현재 검색 조건을 OR 필터로 추가"
+          >
+            ＋ 필터 추가
+          </button>
+        </div>
+        {filters.length > 0 && (
+          <div className="export-filter-chips" aria-label="적용된 OR 필터 목록">
+            {filters.map((f, idx) => (
+              <div key={f} className="export-filter-chip-group">
+                {idx > 0 && <span className="export-filter-or">OR</span>}
+                <span className="search-chip style-usage-chip" title={`필터: ${f}`}>
+                  <span className="search-chip-label">{f}</span>
+                  <button
+                    type="button"
+                    className="search-chip-remove"
+                    aria-label={`${f} 필터 삭제`}
+                    onClick={() =>
+                      setFilters((prev) => prev.filter((item) => item !== f))
+                    }
+                  >
+                    ×
+                  </button>
+                </span>
+              </div>
+            ))}
+            <button
+              type="button"
+              className="compact-btn ghost export-filter-clear-btn"
+              onClick={() => {
+                setFilters([]);
+                setQuery('');
+              }}
+            >
+              전체 해제
+            </button>
+          </div>
+        )}
       </div>
       <div className="export-body">
         <section className="export-options">
@@ -307,7 +388,8 @@ export function ExportDialog({
             )}
           </div>
           <small className="muted-note">
-            필터 조건이 있으면 필터링된 메시지만 추출됩니다.
+            스타일 카드처럼 여러 필터를 추가하면 OR(합집합) 조건으로 메시지가
+            추출됩니다.
           </small>
         </section>
         <section className="export-preview" aria-label="내보내기 미리보기">
