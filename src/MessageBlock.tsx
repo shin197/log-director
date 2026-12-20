@@ -1,6 +1,6 @@
 import { systemBadgeText } from './systemCharacter';
 import { RichEditor,type RichHandle } from './RichEditor';
-import {inlineHtml, type Body} from './inline';
+import {sliceBody, inlineHtml, type Body} from './inline';
 import { FacePicker } from './FacePicker';
 import { ImageUrlInput } from './ImageUrlInput';
 import { SpeakerPicker } from './SpeakerPicker';
@@ -39,7 +39,6 @@ import {
   normalizeSpacerUnit,
 } from './nodes';
 import {
-  applyBulkReplacedText,
   getBulkStyleCheckboxState,
   toggleBulkStyleOp,
   type BulkEditState,
@@ -61,7 +60,6 @@ export type BulkEditContext = {
   count: number;
   targetBlocks: Block[];
   state: BulkEditState;
-  originalRepText: string;
   faceCharacter?: Character;
   mixedSpeakers: boolean;
   mixedChannels: boolean;
@@ -969,12 +967,8 @@ export function MessageBlock({
 
                 {bulkContext ? (
                   <BulkTextEditor
-                    previewText={applyBulkReplacedText(
-                      bulkContext.originalRepText,
-                      bulkContext.state.replaceFind,
-                      bulkContext.state.replaceTo,
-                      Boolean(bulkContext.state.replaceRegex),
-                    )}
+                    previewText={sliceBody(b, bulkContext.state.textPrefix.length,
+                      b.text.slice(bulkContext.state.textPrefix.length, b.text.length - bulkContext.state.textSuffix.length))}
                     prefix={bulkContext.state.textPrefix}
                     suffix={bulkContext.state.textSuffix}
                     onChangePrefix={(textPrefix) =>
@@ -986,7 +980,7 @@ export function MessageBlock({
                     onSave={finish}
                     replaceOpen={bulkContext.replaceOpen}
                     replaceFind={bulkContext.state.replaceFind}
-                    replaceTo={bulkContext.state.replaceTo}
+                    replaceTo={{ text: bulkContext.state.replaceTo, inlineFormats: bulkContext.state.replaceFormats }}
                     replaceRegex={Boolean(bulkContext.state.replaceRegex)}
                     replaceMatchCount={bulkContext.replaceMatchCount}
                     onToggleReplace={bulkContext.onToggleReplace}
@@ -1001,13 +995,14 @@ export function MessageBlock({
                       bulkContext.onChangeState((prev) => ({ ...prev, replaceFind }))
                     }
                     onChangeReplaceTo={(replaceTo) =>
-                      bulkContext.onChangeState((prev) => ({ ...prev, replaceTo }))
+                      bulkContext.onChangeState((prev) => ({ ...prev, replaceTo: replaceTo.text, replaceFormats: replaceTo.inlineFormats }))
                     }
                     onClearReplace={() =>
                       bulkContext.onChangeState((prev) => ({
                         ...prev,
                         replaceFind: '',
                         replaceTo: '',
+                        replaceFormats: undefined,
                       }))
                     }
                     autoWrapQuotes={display.autoWrapQuotes ?? true}

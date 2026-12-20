@@ -3849,7 +3849,7 @@ import {
   compileUserRegex,
   hasReplaceMatch,
   inlineHtml,
-  transformBody,
+  transformBody, captureInfo, replacementTokens,
   validFormats,
   type Body,
 } from './inline.ts';
@@ -4080,11 +4080,12 @@ test('반복 치환, 부분 겹침, 삭제, 앞뒤 추가에서 서식 범위 �
   const changed = transformBody(body, 'aa', '나무들', '[', ']');
   assert.equal(changed.text, '[나무들 나무들 나무들]');
   assert.deepEqual(changed.inlineFormats, [
-    { type: 'bold', start: 5, end: 8 },
-    { type: 'italic', start: 4, end: 9 },
+    { type: 'italic', start: 4, end: 5 },
+    { type: 'italic', start: 8, end: 9 },
   ]);
   assert.deepEqual(transformBody(body, 'aa', '').inlineFormats, [
-    { type: 'italic', start: 0, end: 2 },
+    { type: 'italic', start: 0, end: 1 },
+    { type: 'italic', start: 1, end: 2 },
   ]);
 });
 
@@ -4127,7 +4128,7 @@ test('일괄 편집과 치환, 프로젝트 저장 및 네 출력 형식의 서�
   ];
   const ids = new Set([b.id]);
   const replaced = replaceBlocks(project, ids, '비밀', '알림문');
-  assert.equal(replaced.blocks[0].inlineFormats?.[0].end, 3);
+  assert.deepEqual(replaced.blocks[0].inlineFormats, []);
   const bulk = createBulkEditState(b.id, ids, b);
   const next = applyBulkEditToProject(project, {
     ...bulk,
@@ -4135,6 +4136,7 @@ test('일괄 편집과 치환, 프로젝트 저장 및 네 출력 형식의 서�
     textSuffix: ')',
     replaceFind: '비밀',
     replaceTo: '알림문',
+    replaceFormats: [{type: 'bold', start: 0, end: 3}, {type: 'glitch', start: 0, end: 3}],
   });
   assert.equal(next.blocks[0].text, '(알림문)');
   assert.deepEqual(next.blocks[0].inlineFormats?.[0], { type: 'bold', start: 1, end: 4 });
@@ -4325,7 +4327,7 @@ test('정규식 치환: 캡처 그룹($1, $<name>), 줄바꿈(\\n), 0길이 매�
     { type: 'bold', start: 1, end: 2 },
   ]);
 
-  // 2) 가변 길이 숫자 캡처 치환 + 전체 덮는 서식 확장
+  // 2) 가변 길이 숫자 캡처 치환 + 일치 범위의 서식 초기화
   const numbered = replaceBlocks(
     project,
     new Set([project.blocks[2].id]),
@@ -4335,8 +4337,7 @@ test('정규식 치환: 캡처 그룹($1, $<name>), 줄바꿈(\\n), 0길이 매�
   );
   assert.equal(numbered.blocks[2].text, 'HP [12] / MP [345]');
   assert.deepEqual(numbered.blocks[2].inlineFormats, [
-    { type: 'bold', start: 3, end: 7 },
-    { type: 'italic', start: 10, end: 18 },
+    { type: 'italic', start: 10, end: 13 },
   ]);
 
   // 3) 0길이 매칭(^, $)과 \n 줄바꿈 이스케이프 및 일괄 편집 정규식 치환
@@ -4719,4 +4720,41 @@ test('메시지 복제(cloneBlockForPaste · insertClonedBlocks): 새 ID, 원본
   );
   assert.equal('speaker' in r2.blocks[1], false);
   assert.equal(r2.blocks[0].characterId, 'char-a');
+});
+
+test('치환 칩은 비캡처 괄호와 이스케이프를 구별하고 두 자리 참조를 해석한다', () => {
+  assert.deepEqual(captureInfo('(?:a)(?<word>b)(?=c)(c)'), { count: 2, names: ['word'] });
+  const text = String.raw`$$1 \$1 $10 $<word> $&`;
+  const refs = (count: number) => replacementTokens(text, count, true).filter(t => t.reference).map(t => t.key);
+  assert.deepEqual(refs(1), ['1', '<word>', '&']);
+  assert.deepEqual(refs(10), ['10', '<word>', '&']);
+});
+
+test('일반 치환과 다중 편집에서 같은 역참조를 서로 다른 효과로 반복하고 외부 서식만 유지한다', () => {
+  const p = parse(JSON.stringify({ messages: [{ type: 'system', text: '앞가나다뒤' }] }), 'test.json');
+  const b = p.blocks[0];
+  b.inlineFormats = [{ type: 'italic', start: 0, end: 5 }];
+  const ids = new Set([b.id]);
+  const find = '(가나다)', to = '$1/$1';
+  const formats: Body['inlineFormats'] = [
+    { type: 'bold', start: 0, end: 2 },
+    { type: 'color', start: 2, end: 3, value: '#FF3333' },
+    { type: 'shake', start: 3, end: 5 },
+  ];
+  const changed = replaceBlocks(p, ids, find, to, true, formats).blocks[0];
+  assert.equal(changed.text, '앞가나다/가나다뒤');
+  assert.deepEqual(changed.inlineFormats, [
+    { type: 'italic', start: 0, end: 1 },
+    { type: 'bold', start: 1, end: 4 },
+    { type: 'color', start: 4, end: 5, value: '#FF3333' },
+    { type: 'shake', start: 5, end: 8 },
+    { type: 'italic', start: 8, end: 9 },
+  ]);
+  assert.deepEqual(applyBulkEditToProject(p, {
+    ...createBulkEditState(b.id, ids, b), replaceFind: find, replaceTo: to,
+    replaceRegex: true, replaceFormats: formats,
+  }).blocks[0], changed);
+  assert.deepEqual(transformBody(b, b.text, b.text).inlineFormats, []);
+  assert.deepEqual(transformBody({text:'가'}, '(?<a>가)(나)?', '$2$<a>\\n$&', '', '', true,
+    [{type:'bold', start:2, end:6}]), { text:'가\n가', inlineFormats:[{type:'bold', start:0,end:1}] });
 });

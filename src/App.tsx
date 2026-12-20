@@ -1,3 +1,5 @@
+import { ReplacementEditor } from './ReplacementEditor';
+import type { Body } from './inline';
 import {
   compileUserRegex,
   hasReplaceMatch,
@@ -134,7 +136,8 @@ function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const [find, setFind] = useState('');
-  const [to, setTo] = useState('');
+  const [replacement, setReplacement] = useState<Body>({ text: '' });
+  const to = replacement.text;
   const [replaceRegex, setReplaceRegex] = useState(false);
   const [notice, setNotice] = useState(
     '로그를 열거나 하단 입력창에서 메시지를 추가하세요.',
@@ -1707,9 +1710,6 @@ function App() {
     ? new Set(bulkTargetBlocks.map((b) => b.channel ?? '')).size > 1
     : false;
   const bulkHasAnyDice = bulkEdit ? bulkTargetBlocks.some((b) => !!b.diceResult) : false;
-  const bulkRepOriginalText = bulkEdit
-    ? (p.blocks.find((b) => b.id === bulkEdit.repId)?.text ?? '')
-    : '';
   const bulkReplaceMatchCount =
     bulkEdit && bulkEdit.replaceFind
       ? bulkTargetBlocks.filter((b) =>
@@ -2241,12 +2241,8 @@ function App() {
                 .*
               </button>
               <span className="replace-arrow">→</span>
-              <input
-                aria-label="바꿀 문자열"
-                placeholder={replaceRegex ? '바꿀 문자열 ($1, \\n 사용 가능)' : '바꿀 문자열'}
-                value={to}
-                onChange={(e) => setTo(e.target.value)}
-              />
+              <ReplacementEditor label="바꿀 문자열" value={replacement} onChange={setReplacement}
+                regex={replaceRegex} find={find} />
               <button
                 type="button"
                 className="primary compact-btn"
@@ -2273,10 +2269,10 @@ function App() {
                   }
                   if (
                     confirm(
-                      `${count}개 블록의 본문에서 ${replaceRegex ? '정규식 ' : ''}“${find}” → “${to}”로 모두 치환할까요?`,
+                      `${count}개 블록의 본문에서 ${replaceRegex ? '정규식 ' : ''}“${find}” → “${to}”로 모두 치환할까요?\n일치한 부분은 입력한 서식으로 교체됩니다.`,
                     )
                   ) {
-                    commit(replaceBlocks(p, selected, find, to, replaceRegex));
+                    commit(replaceBlocks(p, selected, find, to, replaceRegex, replacement.inlineFormats));
                     setNotice(
                       `${count}개 블록 치환 완료. Ctrl+Z로 한 번에 취소할 수 있습니다.`,
                     );
@@ -2526,7 +2522,6 @@ function App() {
                                 count: bulkEdit.selectedIds.size,
                                 targetBlocks: bulkTargetBlocks,
                                 state: bulkEdit,
-                                originalRepText: bulkRepOriginalText,
                                 faceCharacter: bulkFaceCharacter,
                                 mixedSpeakers: bulkMixedSpeakers,
                                 mixedChannels: bulkMixedChannels,

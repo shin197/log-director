@@ -1,4 +1,4 @@
-import { transformBody, tryCompileUserRegex } from './inline.ts';
+import { type Format, transformBody, tryCompileUserRegex } from './inline.ts';
 import type { Block, Character, Project } from './core.ts';
 import { inheritCharacter } from './characters.ts';
 import { SYSTEM_CHARACTER_ID } from './systemCharacter.ts';
@@ -16,6 +16,7 @@ export type BulkEditState = {
   textSuffix: string;
   replaceFind: string;
   replaceTo: string;
+  replaceFormats?: Format[];
   replaceRegex?: boolean;
   speakerAction: SpeakerAction;
   color?: string;
@@ -233,6 +234,7 @@ export function applyBulkPatch(block: Block, bulk: BulkEditState): Block {
         bulk.textPrefix,
         bulk.textSuffix,
         useRegex && validFind,
+        bulk.replaceFormats,
       ),
     };
   }

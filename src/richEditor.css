@@ -149,3 +149,22 @@
 }
 
 .outline-icon { font-weight: 800; color: transparent; -webkit-text-stroke: 1px var(--text-primary); }
+
+.replacement-editor {
+  flex: 1 1 210px;
+  min-width: 150px;
+  max-width: 100%;
+}
+.replacement-editor .ProseMirror {
+  max-height: 8em;
+}
+.replacement-chip {
+  border-radius: 4px;
+  background: var(--accent-dim);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  padding: 2px 5px;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.replacement-chip, .replacement-chip * { animation: none !important; }

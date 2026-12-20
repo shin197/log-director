@@ -1,3 +1,5 @@
+import { ReplacementEditor } from './ReplacementEditor';
+import { inlineHtml, type Body } from './inline';
 import { useEffect, useRef } from 'react';
 import { getWrapPair, handleWrapKeyDown } from './textEdit';
 
@@ -21,7 +23,7 @@ export function BulkTextEditor({
   onClearReplace,
   autoWrapQuotes = true,
 }: {
-  previewText: string;
+  previewText: Body;
   prefix: string;
   suffix: string;
   onChangePrefix: (v: string) => void;
@@ -29,14 +31,14 @@ export function BulkTextEditor({
   onSave: () => void;
   replaceOpen: boolean;
   replaceFind: string;
-  replaceTo: string;
+  replaceTo: Body;
   replaceRegex?: boolean;
   replaceMatchCount: number;
   onToggleReplace: () => void;
   onToggleReplaceRegex?: () => void;
   onCloseReplace: () => void;
   onChangeReplaceFind: (v: string) => void;
-  onChangeReplaceTo: (v: string) => void;
+  onChangeReplaceTo: (v: Body) => void;
   onClearReplace: () => void;
   autoWrapQuotes?: boolean;
 }) {
@@ -118,15 +120,8 @@ export function BulkTextEditor({
                 </button>
               )}
               <span className="replace-arrow">→</span>
-              <input
-                aria-label="대사 내부에서 바꿀 문자열"
-                placeholder={replaceRegex ? '바꿀 문자열 ($1, \\n 사용 가능)' : '바꿀 문자열'}
-                value={replaceTo}
-                onChange={(e) => onChangeReplaceTo(e.target.value)}
-                onKeyDown={(e) => {
-                  handleGlobalShortcuts(e);
-                }}
-              />
+              <ReplacementEditor label="대사 내부에서 바꿀 문자열" value={replaceTo}
+                onChange={onChangeReplaceTo} regex={replaceRegex} find={replaceFind} onSave={onSave} />
               <span className="count-pill" title="선택된 메시지 중 치환 대상 수">
                 {replaceFind ? `${replaceMatchCount}건 일치` : '치환 대기'}
               </span>
@@ -153,7 +148,7 @@ export function BulkTextEditor({
             <div className="bulk-replace-summary">
               <span>
                 {replaceRegex ? '정규식 치환 적용 중' : '치환 적용 중'}: <code>{replaceFind}</code> →{' '}
-                <code>{replaceTo || '(삭제)'}</code> ({replaceMatchCount}건)
+                <code>{replaceTo.text || '(삭제)'}</code> ({replaceMatchCount}건)
               </span>
               <button
                 type="button"
@@ -241,7 +236,7 @@ export function BulkTextEditor({
         >
           {/* <span className="bulk-token-badge">기존 대사</span> */}
           <span className="bulk-token-preview">
-            {previewText || <em className="empty-placeholder">(빈 대사)</em>}
+            {previewText.text ? <span dangerouslySetInnerHTML={{ __html: inlineHtml(previewText) }} /> : <em className="empty-placeholder">(빈 대사)</em>}
           </span>
         </div>
 

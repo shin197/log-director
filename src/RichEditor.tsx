@@ -1,7 +1,7 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { EditorState, TextSelection } from 'prosemirror-state';
-import { EditorView } from 'prosemirror-view';
+import { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
 import { history, undo, redo, closeHistory } from 'prosemirror-history';
 import { toggleMark } from 'prosemirror-commands';
 import {
@@ -10,7 +10,7 @@ import {
   getWrapPair,
   shouldSkipCloseChar,
 } from './textEdit';
-import { labels, motions, staticTones, type Body, type Kind } from './inline';
+import { replacementTokens, labels, motions, staticTones, type Body, type Kind } from './inline';
 import { schema, toDoc, fromDoc, selectionFormats, addSelectionFormats } from './richDocument';
 import type { Mark } from 'prosemirror-model';
 import 'prosemirror-view/style/prosemirror.css';
@@ -21,6 +21,7 @@ export type RichHandle = { focus: () => void; cursor: () => number };
 type Props = {
   ref?: Ref<RichHandle>;
   className?: string;
+  captures?: { count: number; names: string[] };
   value: Body;
   onChange: (body: Body) => void;
   label: string;
@@ -145,6 +146,11 @@ export function RichEditor(props: Props) {
         });
       });
     }
+    function chips(state: EditorState) {
+      const info = latest.current.captures;
+      return info ? replacementTokens(state.doc.textContent, info.count, !!info.names.length)
+        .filter(t => t.reference) : [];
+    }
     const view = new EditorView(host.current!, {
       state: stateFor(latest.current.value),
       attributes: {
@@ -153,9 +159,36 @@ export function RichEditor(props: Props) {
         'aria-multiline': 'true',
       },
       editable: () => !latest.current.disabled,
+      decorations(state) {
+        if (!latest.current.captures) return null;
+        return DecorationSet.create(state.doc, chips(state).map(({ start, end }) =>
+          Decoration.inline(start, end, {
+            class: 'replacement-chip', 'data-ref-start': String(start),
+            title: '클릭하여 서식 지정',
+          })));
+      },
+      handleClick(v, _, event) {
+        const el = (event.target as HTMLElement).closest<HTMLElement>('[data-ref-start]');
+        if (!el || event.shiftKey) return false;
+        const chip = chips(v.state).find(t => t.start === Number(el.dataset.refStart));
+        if (!chip) return false;
+        v.dispatch(v.state.tr.setSelection(TextSelection.create(v.state.doc, chip.start, chip.end)));
+        v.focus();
+        return true;
+      },
       dispatchTransaction(tr) {
         const previous = view.state.selection;
-        const next = view.state.apply(tr);
+        let next = view.state.apply(tr);
+        if (latest.current.captures && tr.selectionSet && !tr.docChanged && !next.selection.empty) {
+          const { from, to, anchor } = next.selection;
+          let a = from, b = to;
+          for (const t of chips(next)) {
+            if (t.start < from && from < t.end) a = t.start;
+            if (t.start < to && to < t.end) b = t.end;
+          }
+          if (a !== from || b !== to) next = next.apply(next.tr.setSelection(
+            TextSelection.create(next.doc, anchor === from ? a : b, anchor === from ? b : a)));
+        }
         view.updateState(next);
         if (tr.docChanged) {
           emitted.current = fromDoc(next.doc);
@@ -201,6 +234,19 @@ export function RichEditor(props: Props) {
         if (e.isComposing || v.composing || e.keyCode === 229) return false;
         const p = latest.current;
         const mod = e.ctrlKey || e.metaKey;
+        if (p.captures && !mod && !e.altKey && v.state.selection.empty &&
+            ['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+          const left = e.key === 'Backspace' || e.key === 'ArrowLeft';
+          const pos = v.state.selection.from;
+          const chip = chips(v.state).find(t => left ? t.start < pos && pos <= t.end : t.start <= pos && pos < t.end);
+          if (chip) {
+            const dest = left ? chip.start : chip.end;
+            v.dispatch(e.key.startsWith('Arrow')
+              ? v.state.tr.setSelection(TextSelection.create(v.state.doc, e.shiftKey ? pos : dest, dest))
+              : v.state.tr.delete(chip.start, chip.end));
+            return true;
+          }
+        }
         const repeat = !mod && !e.altKey && !e.shiftKey && e.key === 'F4';
         const transfer = mod && e.altKey && !e.shiftKey && (e.code === 'KeyC' || e.code === 'KeyV');
         if ((repeat || transfer) && !p.disabled && !v.state.selection.empty) {
@@ -312,7 +358,7 @@ export function RichEditor(props: Props) {
       setAnchor(null);
       setPanel(null);
     }
-  }, [props.disabled]);
+  }, [props.disabled, props.captures]);
   useLayoutEffect(() => {
     const el = toolbar.current;
     if (!anchor || !el) return;

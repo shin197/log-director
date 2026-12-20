@@ -173,187 +173,106 @@ export function hasReplaceMatch(text: string, find: string, useRegex = false): b
   return re ? re.test(text) : false;
 }
 
-function expandRegexReplacement(
-  template: string,
-  match: RegExpExecArray,
-  sourceText: string,
-): string {
-  let out = '';
-  const matchStart = match.index ?? 0;
-  const matched = match[0];
-  const captureCount = match.length - 1;
-  for (let i = 0; i < template.length;) {
-    const ch = template[i];
-    if (ch === '\\' && i + 1 < template.length) {
-      const next = template[i + 1];
-      if (next === '\\') out += '\\';
-      else if (next === 'n') out += '\n';
-      else if (next === 'r') out += '\r';
-      else if (next === 't') out += '\t';
-      else if (next === '$') out += '$';
-      else out += '\\' + next;
-      i += 2;
-      continue;
-    }
-    if (ch === '$' && i + 1 < template.length) {
-      const next = template[i + 1];
-      if (next === '$') {
-        out += '$';
-        i += 2;
-        continue;
-      }
-      if (next === '&') {
-        out += matched;
-        i += 2;
-        continue;
-      }
-      if (next === '`') {
-        out += sourceText.slice(0, matchStart);
-        i += 2;
-        continue;
-      }
-      if (next === "'") {
-        out += sourceText.slice(matchStart + matched.length);
-        i += 2;
-        continue;
-      }
-      if (next === '<' && match.groups) {
-        const close = template.indexOf('>', i + 2);
-        if (close > i + 2) {
-          const name = template.slice(i + 2, close);
-          out += match.groups[name] ?? '';
-          i = close + 1;
-          continue;
-        }
-      }
-      if (/[0-9]/.test(next)) {
-        if (i + 2 < template.length && /[0-9]/.test(template[i + 2])) {
-          const nn = Number(template.slice(i + 1, i + 3));
-          if (nn >= 1 && nn <= captureCount) {
-            out += match[nn] ?? '';
-            i += 3;
-            continue;
-          }
-        }
-        const n = Number(next);
-        if (n >= 1 && n <= captureCount) {
-          out += match[n] ?? '';
-          i += 2;
-          continue;
-        }
-      }
-    }
-    out += ch;
-    i += 1;
-  }
-  return out;
+export function captureInfo(find: string) {
+  const re = tryCompileUserRegex(find);
+  if (!re) return { count: 0, names: [] as string[] };
+  // An empty first alternative exposes group slots without matching user text.
+  const probe = new RegExp('(?:)|(?:' + re.source + ')', re.flags).exec('')!;
+  return { count: probe.length - 1, names: Object.keys(probe.groups ?? {}) };
 }
 
-// A replacement inherits only formats covering the entire match.
+export function replacementTokens(text: string, count: number, named: boolean) {
+  const tokens: { start: number; end: number; key: string; reference: boolean }[] = [];
+  const pattern = /\\[\s\S]|\$(?:[$&\x60']|<[^>\r\n]+>|\d{1,2})/g;
+  for (let m; (m = pattern.exec(text));) {
+    const start = m.index;
+    let key = m[0].slice(1);
+    if (m[0][0] === '$') {
+      if (key.startsWith('<') && !named) {
+        pattern.lastIndex = start + 1;
+        continue;
+      }
+      if (/^\d/.test(key)) {
+        if (+key > count && key.length === 2) {
+          key = key[0];
+          pattern.lastIndex--;
+        }
+        if (!+key || +key > count) continue;
+      }
+    }
+    tokens.push({ start, end: pattern.lastIndex, key, reference: m[0][0] === '$' && key !== '$' });
+  }
+  return tokens;
+}
+
+function expandTemplate(template: Body, tokens: ReturnType<typeof replacementTokens>, match: RegExpExecArray): Body {
+  const offsets: number[] = [];
+  let cursor = 0, text = '';
+  for (const { start, end, key, reference } of tokens) {
+    text += template.text.slice(cursor, start);
+    for (let i = cursor; i <= start; i++) offsets[i] = text.length - start + i;
+    const escapes: Record<string, string> = { n: '\n', r: '\r', t: '\t', '\\': '\\', '$': '$' };
+    if (!reference) text += escapes[key] ?? template.text.slice(start, end);
+    else if (key === '&') text += match[0];
+    else if (key === '\x60') text += match.input.slice(0, match.index);
+    else if (key === "'") text += match.input.slice(match.index + match[0].length);
+    else if (key.startsWith('<')) text += match.groups?.[key.slice(1, -1)] ?? '';
+    else text += match[+key] ?? '';
+    for (let i = start + 1; i <= end; i++) offsets[i] = text.length;
+    cursor = end;
+  }
+  text += template.text.slice(cursor);
+  const pos = (i: number) => offsets[i] ?? text.length - template.text.length + i;
+  const inlineFormats = template.inlineFormats?.map(f => ({ ...f, start: pos(f.start), end: pos(f.end) }));
+  return { text, inlineFormats: validFormats({ text, inlineFormats }) };
+}
+
+// Only untouched source slices retain their formatting, even for same-text replacements.
 export function transformBody(
-  b: Body,
-  find: string,
-  to: string,
-  prefix = '',
-  suffix = '',
-  useRegex = false,
+  b: Body, find: string, to: string, prefix = '', suffix = '', useRegex = false,
+  formats?: Format[],
 ): Body {
-  type EditSpan = {
-    start: number;
-    end: number;
-    cumDeltaBefore: number;
-    cumDeltaAfter: number;
-  };
-  const hasFormats = Boolean(b.inlineFormats?.length);
-  const spans: EditSpan[] = [];
-  let replacedInner = b.text;
-
-  if (find) {
-    if (!useRegex) {
-      replacedInner = b.text.split(find).join(to);
-      if (hasFormats && find !== to) {
-        const delta = to.length - find.length;
-        let cum = 0;
-        for (let i = b.text.indexOf(find); i >= 0; i = b.text.indexOf(find, i + find.length)) {
-          const before = cum;
-          cum += delta;
-          spans.push({
-            start: i,
-            end: i + find.length,
-            cumDeltaBefore: before,
-            cumDeltaAfter: cum,
-          });
-        }
-      }
-    } else {
-      const re = compileUserRegex(find, { global: true });
-      const parts: string[] = [];
-      let cursor = 0;
-      let cum = 0;
-      for (const m of b.text.matchAll(re)) {
-        const start = m.index ?? 0;
-        if (start < cursor) continue;
-        const matched = m[0];
-        const end = start + matched.length;
-        const rep = expandRegexReplacement(to, m, b.text);
-        parts.push(b.text.slice(cursor, start), rep);
-        cursor = end;
-        if (hasFormats && rep !== matched) {
-          const before = cum;
-          cum += rep.length - matched.length;
-          spans.push({
-            start,
-            end,
-            cumDeltaBefore: before,
-            cumDeltaAfter: cum,
-          });
-        }
-      }
-      parts.push(b.text.slice(cursor));
-      replacedInner = parts.join('');
-    }
+  const template = { text: to, inlineFormats: formats };
+  const parts = [prefix];
+  const inlineFormats: Format[] = [];
+  let length = prefix.length, cursor = 0;
+  function append(body: Body) {
+    parts.push(body.text);
+    for (const f of shiftFormats(body, length)) inlineFormats.push(f);
+    length += body.text.length;
   }
-
-  const text = prefix + replacedInner + suffix;
-  if (!b.inlineFormats?.length) return { text };
-
-  function boundary(pos: number, left: boolean) {
-    let lo = 0,
-      hi = spans.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (spans[mid].start < pos || (left && spans[mid].end <= pos)) lo = mid + 1;
-      else hi = mid;
+  // Walk source formats once instead of rescanning every mark for each match.
+  const source = [...(b.inlineFormats ?? [])].sort((a, b) => a.start - b.start);
+  let index = 0;
+  let active: Format[] = [];
+  function unchanged(end: number) {
+    if (end <= cursor) return;
+    active = active.filter(f => f.end > cursor);
+    while (index < source.length && source[index].start < end) {
+      const f = source[index++];
+      if (f.end > cursor) active.push(f);
     }
-    const span = spans[lo - 1];
-    const partial = span !== undefined && pos < span.end;
-    if (partial) {
-      return {
-        partial: true,
-        pos:
-          prefix.length +
-          (left ? span.end + span.cumDeltaAfter : span.start + span.cumDeltaBefore),
-      };
-    }
-    const cumDelta = lo > 0 ? spans[lo - 1].cumDeltaAfter : 0;
-    return {
-      partial: false,
-      pos: prefix.length + pos + cumDelta,
-    };
+    append(sliceBody({ text: b.text, inlineFormats: active }, cursor, b.text.slice(cursor, end)));
   }
-
-  const inlineFormats = b.inlineFormats.flatMap((f) => {
-    const a = boundary(f.start, true),
-      z = boundary(f.end, false);
-    if (
-      a.pos >= z.pos ||
-      (f.type === 'ruby' &&
-        (a.partial || z.partial || /[\r\n]/.test(text.slice(a.pos, z.pos))))
-    )
-      return [];
-    return [{ ...f, start: a.pos, end: z.pos }];
-  });
-  return { text, inlineFormats };
+  function replace(start: number, end: number, replacement: Body) {
+    if (start === end && !replacement.text) return;
+    unchanged(start);
+    append(replacement);
+    cursor = end;
+  }
+  if (find && useRegex) {
+    let tokens: ReturnType<typeof replacementTokens> | undefined;
+    for (const m of b.text.matchAll(compileUserRegex(find, { global: true }))) {
+      tokens ??= replacementTokens(to, m.length - 1, !!m.groups);
+      replace(m.index, m.index + m[0].length, tokens.length ? expandTemplate(template, tokens, m) : template);
+    }
+  } else if (find) {
+    for (let i = b.text.indexOf(find); i >= 0; i = b.text.indexOf(find, i + find.length))
+      replace(i, i + find.length, template);
+  }
+  unchanged(b.text.length);
+  const text = parts.join('') + suffix;
+  return inlineFormats.length || b.inlineFormats ? { text, inlineFormats } : { text };
 }
 
 export function runs(b: Body, visit: (text: string, formats: Format[]) => void) {
