@@ -3861,6 +3861,29 @@ test('형광펜은 배경색 대비를 적용하며 명시적으로 선택한 �
     { type: 'color', start: 1, end: 2, value: '#AA4455' }]
   });
   assert.match(html, /background-color:#FFFFEE;color:#000000">성<span class="ld-color" style="color:#AA4455">공/);
+  const decoHtml = inlineHtml({
+    text: '중요',
+    inlineFormats: [
+      { type: 'underline', start: 0, end: 2 },
+      { type: 'strike', start: 0, end: 2 },
+      { type: 'color', start: 0, end: 2, value: '#FF5555' },
+    ],
+  });
+  assert.equal(
+    decoHtml,
+    '<span class="ld-color" style="color:#FF5555"><u class="ld-underline"><s class="ld-strike">중요</s></u></span>',
+  );
+  const hlDecoHtml = inlineHtml({
+    text: '강조',
+    inlineFormats: [
+      { type: 'underline', start: 0, end: 2 },
+      { type: 'highlight', start: 0, end: 2, value: '#FFFFEE' },
+    ],
+  });
+  assert.equal(
+    hlDecoHtml,
+    '<span class="ld-highlight" style="background-color:#FFFFEE;color:#000000"><u class="ld-underline">강조</u></span>',
+  );
 });
 import { fromDoc, toDoc, selectionFormats, addSelectionFormats, schema } from './richDocument.ts';
 import { EditorState, TextSelection } from 'prosemirror-state';
