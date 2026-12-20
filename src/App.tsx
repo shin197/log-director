@@ -946,12 +946,27 @@ function App() {
     const index = last < 0 ? p.blocks.length : last + 1;
     const blocks = [...p.blocks];
     blocks.splice(index, 0, b);
+    const nextScenes = p.scenes ? normalizeScenes(p.scenes, blocks) : undefined;
+    const nextSections =
+      p.sections !== undefined
+        ? reconcileSections(p.sections, nextScenes, p.blocks, blocks)
+        : undefined;
+    const nextSectionRanges = computeSectionRanges(nextSections, nextScenes, blocks);
+    const nextScoped = filterBlocksByChannel(blocks, channelFilter);
+    const nextVisible = buildVisibleTimelineWithCollapsedSections(
+      nextScoped,
+      nextSectionRanges,
+      false,
+    ).visibleBlocks;
+    const visibleIdx = nextVisible.findIndex((x) => x.id === b.id);
     commit({ ...p, blocks });
     setSelected(new Set([b.id]));
     setBulkEdit(null);
     setQuery('');
     setSearchActive(false);
-    scrollToIndex(index, 'center');
+    if (visibleIdx >= 0) {
+      scrollToIndex(visibleIdx, 'center');
+    }
   }
 
   useEffect(() => {
