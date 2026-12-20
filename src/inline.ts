@@ -31,7 +31,7 @@ export type Body = { text: string; inlineFormats?: Format[] };
 export const kinds = Object.keys(labels) as Kind[];
 // Duration and phase spacing in ms. A null step scatters letters across the cycle.
 const glyphTiming = {
-  wave: [2400, 110],
+  wave: [800, 200],
   chill: [2400, null],
   leap: [1500, 100],
   wet: [5600, 160],
@@ -182,7 +182,7 @@ function expandRegexReplacement(
   const matchStart = match.index ?? 0;
   const matched = match[0];
   const captureCount = match.length - 1;
-  for (let i = 0; i < template.length; ) {
+  for (let i = 0; i < template.length;) {
     const ch = template[i];
     if (ch === '\\' && i + 1 < template.length) {
       const next = template[i + 1];
@@ -459,10 +459,10 @@ export function inlineHtml(b: Body, motion = true) {
       // Negative delays keep the whole phrase moving immediately on render.
       // Keep wet letters within one breath even on long lines.
       const phase = effect.type === 'wet'
-          ? Math.round(420 + 300 * Math.sin(glyphIndex * .63) + 110 * Math.sin(glyphIndex * 1.7))
-          : step === null
-            ? Math.floor(((glyphIndex * 0.618034) % 1) * duration)
-            : duration - (glyphIndex * step) % duration;
+        ? Math.round(420 + 300 * Math.sin(glyphIndex * .63) + 110 * Math.sin(glyphIndex * 1.7))
+        : step === null
+          ? Math.floor(((glyphIndex * 0.618034) % 1) * duration)
+          : duration - (glyphIndex * step) % duration;
       html += '<span class="ld-glyph" style="animation-delay:-' + phase + 'ms">' +
         escapeText(segment) + '</span>';
       glyphIndex++;
