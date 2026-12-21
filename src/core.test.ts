@@ -65,9 +65,11 @@ import {
   toggleBulkStyleOp,
 } from './bulkEdit.ts';
 import {
+  applyChipEditCommit,
   compileQuery,
   compileQueryUnion,
   formatChipDisplay,
+  formatChipForEdit,
   formatChipToken,
   moveBlocks,
   parseFilterValueInput,
@@ -4757,4 +4759,98 @@ test('일반 치환과 다중 편집에서 같은 역참조를 서로 다른 효
   assert.deepEqual(transformBody(b, b.text, b.text).inlineFormats, []);
   assert.deepEqual(transformBody({text:'가'}, '(?<a>가)(나)?', '$2$<a>\\n$&', '', '', true,
     [{type:'bold', start:2, end:6}]), { text:'가\n가', inlineFormats:[{type:'bold', start:0,end:1}] });
+});
+
+test('검색 칩 제자리 편집(formatChipForEdit · applyChipEditCommit): 위치 보존, 정규식·제외 전환, 빈 값 삭제 및 오류 검증', () => {
+  const initial = parseQueryToChipsAndText('from:제타 -in:잡담 regex:[^.!?…"]"$ is:node -실패 공격');
+  assert.equal(initial.chips.length, 5);
+  assert.equal(initial.text, '공격');
+
+  // 1) 편집용 텍스트 복원 및 값 선택 시작점(valueStart) 계산
+  assert.deepEqual(formatChipForEdit(initial.chips[0]), {
+    text: 'from:제타',
+    valueStart: 5,
+  });
+  assert.deepEqual(formatChipForEdit(initial.chips[1]), {
+    text: '-in:잡담',
+    valueStart: 4,
+  });
+  assert.deepEqual(formatChipForEdit(initial.chips[2]), {
+    text: 'regex:[^.!?…"]"$',
+    valueStart: 6,
+  });
+  assert.deepEqual(formatChipForEdit(initial.chips[4]), {
+    text: '-실패',
+    valueStart: 1,
+  });
+  // 공백이 포함된 regex는 따옴표로 안전하게 복원
+  assert.deepEqual(
+    formatChipForEdit({ key: 'regex', value: '\\d+ 개', negative: false }),
+    { text: 'regex:"\\\\d+ 개"', valueStart: 6 },
+  );
+
+  // 2) 첫 번째 칩을 다른 값·제외 조건으로 수정 시 원래 인덱스(0번)와 ID 유지
+  const origId = initial.chips[0].id;
+  const edited0 = applyChipEditCommit(
+    initial.chips,
+    0,
+    '-from:"홍 길동"',
+    initial.text,
+  );
+  assert.equal(edited0.ok, true);
+  if (edited0.ok) {
+    assert.equal(edited0.chips.length, 5);
+    assert.equal(edited0.chips[0].id, origId);
+    assert.equal(edited0.chips[0].key, 'from');
+    assert.equal(edited0.chips[0].value, '홍 길동');
+    assert.equal(edited0.chips[0].negative, true);
+    assert.equal(edited0.chips[1].key, 'in');
+    assert.equal(edited0.text, '공격');
+  }
+
+  // 3) 빈 문자열로 비우고 확정하면 해당 칩만 삭제
+  const cleared = applyChipEditCommit(initial.chips, 1, '   ', initial.text);
+  assert.equal(cleared.ok, true);
+  if (cleared.ok) {
+    assert.equal(cleared.chips.length, 4);
+    assert.deepEqual(
+      cleared.chips.map((c) => c.key),
+      ['from', 'regex', 'is', 'text'],
+    );
+  }
+
+  // 4) 제외 텍스트 칩(-실패)에서 '-'를 지워 일반 텍스트로 바꾸면 trailing text로 합류
+  const toPlain = applyChipEditCommit(initial.chips, 4, '크리티컬', initial.text);
+  assert.equal(toPlain.ok, true);
+  if (toPlain.ok) {
+    assert.equal(toPlain.chips.length, 4);
+    assert.equal(toPlain.text, '공격 크리티컬');
+  }
+
+  // 5) 하나의 칩 편집에서 여러 필터 토큰을 입력하면 해당 위치에 순서대로 펼쳐짐
+  const expanded = applyChipEditCommit(
+    initial.chips,
+    1,
+    'in:메인 is:dice',
+    initial.text,
+    () => 'new-chip',
+  );
+  assert.equal(expanded.ok, true);
+  if (expanded.ok) {
+    assert.equal(expanded.chips.length, 6);
+    assert.equal(expanded.chips[1].value, '메인');
+    assert.equal(expanded.chips[2].id, 'new-chip');
+    assert.equal(expanded.chips[2].key, 'is');
+    assert.equal(expanded.chips[2].value, 'dice');
+  }
+
+  // 6) 닫히지 않은 따옴표, 잘못된 정규식, 알 수 없는 필드는 ok: false로 거부
+  const badQuote = applyChipEditCommit(initial.chips, 0, 'from:"미완성', '');
+  assert.equal(badQuote.ok, false);
+
+  const badRegex = applyChipEditCommit(initial.chips, 2, 'regex:[unclosed', '');
+  assert.equal(badRegex.ok, false);
+
+  const badField = applyChipEditCommit(initial.chips, 0, 'unknown:값', '');
+  assert.equal(badField.ok, false);
 });

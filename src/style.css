@@ -721,7 +721,7 @@ code {
   border-color: var(--accent);
 }
 
-.search-input-wrap input {
+.search-input-wrap > input {
   flex: 1 1 90px;
   min-width: 72px;
   height: 24px;
@@ -758,6 +758,30 @@ code {
 .search-chip.is-focused {
   outline: 2px solid var(--accent);
   outline-offset: 0;
+}
+
+.search-chip.is-editing {
+  padding: 0 6px;
+  background: var(--bg-input);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-dim);
+  cursor: text;
+  max-width: 100%;
+}
+
+.search-chip-edit-input {
+  flex: none;
+  min-width: 56px;
+  max-width: 240px;
+  height: 20px;
+  padding: 0;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: none;
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 20px;
 }
 
 .search-chip-icon {

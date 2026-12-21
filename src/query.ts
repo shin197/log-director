@@ -333,12 +333,134 @@ export function tryParseFilterToken(rawToken: string): Omit<SearchChip, 'id'> | 
       lower === 'dice' ||
       lower === 'system' ||
       lower === 'normal' ||
-      lower === 'unlinked'
+      lower === 'unlinked' ||
+      lower === 'node' ||
+      lower === 'image' ||
+      lower === 'divider' ||
+      lower === 'spacer'
     ) {
       return { key: 'is', value: lower, negative };
     }
   }
   return null;
+}
+
+export function formatChipForEdit(chip: Omit<SearchChip, 'id'>): {
+  text: string;
+  valueStart: number;
+} {
+  const neg = chip.negative ? '-' : '';
+  if (chip.key === 'text') {
+    const text = formatChipToken(chip);
+    return { text, valueStart: neg.length };
+  }
+  const prefix = `${neg}${chip.key}:`;
+  if (chip.key === 'regex') {
+    const rawCandidate = `${prefix}${chip.value}`;
+    const roundTripped = tokenizeQuery(rawCandidate);
+    if (
+      !roundTripped.openQuote &&
+      roundTripped.tokens.length === 1 &&
+      tryParseFilterToken(roundTripped.tokens[0])?.value === chip.value
+    ) {
+      return { text: rawCandidate, valueStart: prefix.length };
+    }
+  }
+  return { text: formatChipToken(chip), valueStart: prefix.length };
+}
+
+export type ChipEditCommitResult =
+  | { ok: true; chips: SearchChip[]; text: string }
+  | { ok: false; error: string };
+
+export function applyChipEditCommit(
+  chips: SearchChip[],
+  editIndex: number,
+  draftText: string,
+  trailingText: string,
+  makeId: () => string = () =>
+    `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+): ChipEditCommitResult {
+  if (editIndex < 0 || editIndex >= chips.length) {
+    return { ok: true, chips, text: trailingText };
+  }
+  const trimmed = draftText.trim();
+  if (!trimmed) {
+    return {
+      ok: true,
+      chips: chips.filter((_, i) => i !== editIndex),
+      text: trailingText,
+    };
+  }
+  const { openQuote } = tokenizeQuery(trimmed);
+  if (openQuote) {
+    return { ok: false, error: '따옴표를 닫아주세요.' };
+  }
+
+  const rawPieces = splitSearchTokens(trimmed);
+  const replacementChips: SearchChip[] = [];
+  const plainTokens: string[] = [];
+
+  for (const piece of rawPieces) {
+    const normalized = tokenizeQuery(piece.raw).tokens[0] ?? piece.raw;
+    const neg = normalized.startsWith('-');
+    const body = neg ? normalized.slice(1) : normalized;
+    const colon = body.indexOf(':');
+    if (colon >= 0) {
+      const key = body.slice(0, colon).toLowerCase();
+      const valSlice = body.slice(colon + 1);
+      if (!valSlice) {
+        return { ok: false, error: `'${key}:' 뒤의 검색어를 입력해주세요.` };
+      }
+      if (key === 'regex') {
+        const isQuoted =
+          valSlice.startsWith('"') &&
+          valSlice.endsWith('"') &&
+          valSlice.length >= 2;
+        const pat = isQuoted ? unquoteSearchValue(valSlice) : valSlice.trim();
+        if (!pat) {
+          return { ok: false, error: '정규식 패턴을 입력해주세요.' };
+        }
+        try {
+          compileUserRegex(pat);
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          };
+        }
+      }
+    }
+
+    const parsed = tryParseFilterToken(normalized);
+    if (parsed) {
+      const reuseId =
+        replacementChips.length === 0 ? chips[editIndex].id : makeId();
+      replacementChips.push({ id: reuseId, ...parsed });
+    } else {
+      try {
+        compileQuery(piece.raw);
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+      plainTokens.push(piece.raw);
+    }
+  }
+
+  const nextChips = [
+    ...chips.slice(0, editIndex),
+    ...replacementChips,
+    ...chips.slice(editIndex + 1),
+  ];
+  const existingText = trailingText.trim();
+  const nextText = plainTokens.length
+    ? [existingText, ...plainTokens].filter(Boolean).join(' ')
+    : trailingText;
+
+  return { ok: true, chips: nextChips, text: nextText };
 }
 
 export function parseQueryToChipsAndText(query: string): {

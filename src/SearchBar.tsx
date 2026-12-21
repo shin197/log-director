@@ -7,7 +7,9 @@ import { formatChannelLabel, type ChannelSummary } from './channels';
 import { CharacterCard } from './CharacterCard';
 import { computeSceneRanges } from './scenes';
 import {
+  applyChipEditCommit,
   formatChipDisplay,
+  formatChipForEdit,
   formatChipToken,
   IS_FLAGS,
   parseQueryToChipsAndText,
@@ -148,21 +150,45 @@ export function SearchBar({
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [focusedChipIndex, setFocusedChipIndex] = useState<number | null>(null);
+  const [editingChipIndex, setEditingChipIndex] = useState<number | null>(null);
+  const [editingChipText, setEditingChipText] = useState<string>('');
   const [history, setHistory] = useState<string[]>(() => loadSearchHistory());
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const chipEditInputRef = useRef<HTMLInputElement | null>(null);
   const listboxId = useId();
 
-  function buildFullQuery(nextChips: SearchChip[], nextText: string): string {
-    const chipPart = nextChips.map(formatChipToken).join(' ');
+  function buildFullQuery(
+    nextChips: SearchChip[],
+    nextText: string,
+    editIdx: number | null = null,
+    editDraft = '',
+  ): string {
+    const chipTokens: string[] = [];
+    nextChips.forEach((c, idx) => {
+      if (editIdx === idx) {
+        const trimmedDraft = editDraft.trim();
+        if (trimmedDraft) chipTokens.push(trimmedDraft);
+      } else {
+        chipTokens.push(formatChipToken(c));
+      }
+    });
+    const chipPart = chipTokens.join(' ');
     const textPart = nextText.trim();
     return [chipPart, textPart].filter(Boolean).join(' ');
   }
 
   // 외부에서 query가 초기화된 경우(예: 필터 해제 등) 동기화
   useEffect(() => {
-    const currentBuilt = buildFullQuery(chips, text);
+    const currentBuilt = buildFullQuery(
+      chips,
+      text,
+      editingChipIndex,
+      editingChipText,
+    );
     if (query === currentBuilt) return;
+    setEditingChipIndex(null);
+    setEditingChipText('');
     if (!query.trim()) {
       setChips([]);
       setText('');
@@ -174,18 +200,82 @@ export function SearchBar({
     }
   }, [query]);
 
+  function startEditingChip(
+    idx: number,
+    baseChips: SearchChip[] = chips,
+  ) {
+    const target = baseChips[idx];
+    if (!target) return;
+    const { text: initText, valueStart } = formatChipForEdit(target);
+    setEditingChipIndex(idx);
+    setEditingChipText(initText);
+    setFocusedChipIndex(null);
+    setActiveIndex(0);
+    setDropdownOpen(true);
+    onActivate();
+    requestAnimationFrame(() => {
+      const el = chipEditInputRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(valueStart, initText.length);
+      }
+    });
+  }
+
+  function cancelEditingChip(focusChipAfter = true) {
+    const prevIdx = editingChipIndex;
+    setEditingChipIndex(null);
+    setEditingChipText('');
+    setDropdownOpen(false);
+    const full = buildFullQuery(chips, text);
+    onChangeQuery(full);
+    if (focusChipAfter && prevIdx !== null && prevIdx < chips.length) {
+      setFocusedChipIndex(prevIdx);
+      inputRef.current?.focus();
+    }
+  }
+
+  function commitEditingChip(
+    silentFallbackOnError = false,
+  ): { chips: SearchChip[]; text: string } | null {
+    if (editingChipIndex === null) return { chips, text };
+    const res = applyChipEditCommit(chips, editingChipIndex, editingChipText, text);
+    if (!res.ok) {
+      if (silentFallbackOnError) {
+        setEditingChipIndex(null);
+        setEditingChipText('');
+        onChangeQuery(buildFullQuery(chips, text));
+        return { chips, text };
+      }
+      notifyError(res.error);
+      chipEditInputRef.current?.focus();
+      return null;
+    }
+    setEditingChipIndex(null);
+    setEditingChipText('');
+    updateSearch(res.chips, res.text, true);
+    setDropdownOpen(false);
+    return { chips: res.chips, text: res.text };
+  }
+
+  const commitEditingRef = useRef(commitEditingChip);
+  commitEditingRef.current = commitEditingChip;
+
   useEffect(() => {
-    if (!dropdownOpen) return;
+    if (!dropdownOpen && editingChipIndex === null) return;
     function handleOutside(e: MouseEvent) {
       const target = e.target as Node;
       if (target.isConnected && !containerRef.current?.contains(target)) {
+        if (editingChipIndex !== null) {
+          commitEditingRef.current(true);
+        }
         setDropdownOpen(false);
         setFocusedChipIndex(null);
       }
     }
     window.addEventListener('mousedown', handleOutside);
     return () => window.removeEventListener('mousedown', handleOutside);
-  }, [dropdownOpen]);
+  }, [dropdownOpen, editingChipIndex]);
 
   function recordHistory(q: string) {
     const trimmed = q.trim();
@@ -266,7 +356,16 @@ export function SearchBar({
     return [...counts.values()];
   }, [blocks, characters]);
 
-  const { leading, activeToken } = splitTrailingToken(text);
+  const isEditingChip =
+    editingChipIndex !== null &&
+    editingChipIndex >= 0 &&
+    editingChipIndex < chips.length;
+  const trailingSplit = splitTrailingToken(text);
+  const chipSplit = isEditingChip
+    ? splitTrailingToken(editingChipText)
+    : { leading: '', activeToken: '' };
+  const leading = isEditingChip ? chipSplit.leading : trailingSplit.leading;
+  const activeToken = isEditingChip ? chipSplit.activeToken : trailingSplit.activeToken;
   const sceneRanges = useMemo(() => computeSceneRanges(scenes, blocks), [scenes, blocks]);
 
   // 컨텍스트 드롭다운 항목 생성
@@ -873,28 +972,83 @@ export function SearchBar({
       }
     }
 
-    // 히스토리 (최근에 검색한 조건들)
-    for (const h of history) {
-      if (!lowerToken || h.toLowerCase().includes(lowerToken)) {
-        items.push({
-          id: `history-${h}`,
-          section: '히스토리',
-          kind: 'history',
-          query: h,
-          icon: '🕒',
-          label: h,
-        });
+    // 히스토리 (최근에 검색한 조건들 — 개별 칩 편집 중에는 숨김)
+    if (!isEditingChip) {
+      for (const h of history) {
+        if (!lowerToken || h.toLowerCase().includes(lowerToken)) {
+          items.push({
+            id: `history-${h}`,
+            section: '히스토리',
+            kind: 'history',
+            query: h,
+            icon: '🕒',
+            label: h,
+          });
+        }
       }
     }
 
     return items;
-  }, [activeToken, blocks, speakerCandidates, channels, sceneRanges, styleCards, history]);
+  }, [
+    activeToken,
+    isEditingChip,
+    blocks,
+    speakerCandidates,
+    channels,
+    sceneRanges,
+    styleCards,
+    history,
+  ]);
 
   const safeIndex = suggestions.length
     ? Math.min(activeIndex, suggestions.length - 1)
     : 0;
 
   function applySuggestion(item: SuggestionItem) {
+    if (isEditingChip && editingChipIndex !== null) {
+      if (item.kind === 'prefix') {
+        const nextDraft = `${leading}${item.prefix}`;
+        setEditingChipText(nextDraft);
+        onActivate();
+        onChangeQuery(buildFullQuery(chips, text, editingChipIndex, nextDraft));
+        setActiveIndex(0);
+        setDropdownOpen(true);
+        chipEditInputRef.current?.focus();
+        return;
+      }
+
+      if (item.kind === 'chip') {
+        const committed = applyChipEditCommit(
+          chips,
+          editingChipIndex,
+          `${leading}${formatChipToken(item.chip)}`,
+          text,
+        );
+        setEditingChipIndex(null);
+        setEditingChipText('');
+        if (committed.ok) {
+          updateSearch(committed.chips, committed.text, true);
+        }
+        setActiveIndex(0);
+        setDropdownOpen(false);
+        inputRef.current?.focus();
+        return;
+      }
+
+      if (item.kind === 'text-commit') {
+        if (commitEditingChip(false)) {
+          inputRef.current?.focus();
+        }
+        return;
+      }
+
+      if (item.kind === 'invalid-regex') {
+        notifyError(`잘못된 정규식입니다: ${item.pattern}`);
+        chipEditInputRef.current?.focus();
+        return;
+      }
+    }
+
     if (item.kind === 'prefix') {
       const nextText = `${leading}${item.prefix}`;
       updateSearch(chips, nextText, false);
@@ -947,6 +1101,10 @@ export function SearchBar({
   }
 
   function removeChipAt(idx: number) {
+    if (editingChipIndex !== null) {
+      setEditingChipIndex(null);
+      setEditingChipText('');
+    }
     const nextChips = chips.filter((_, i) => i !== idx);
     updateSearch(nextChips, text, false);
     inputRef.current?.focus();
@@ -995,6 +1153,9 @@ export function SearchBar({
       <div
         className={`search-input-wrap${dropdownOpen ? ' is-open' : ''}`}
         onClick={() => {
+          if (editingChipIndex !== null) {
+            commitEditingChip(true);
+          }
           onActivate();
           setDropdownOpen(true);
           inputRef.current?.focus();
@@ -1003,14 +1164,109 @@ export function SearchBar({
         {chips.map((chip, idx) => {
           const { icon, label } = formatChipDisplay(chip);
           const isFocused = focusedChipIndex === idx;
+          if (editingChipIndex === idx) {
+            const widthCh = Math.max(
+              8,
+              Array.from(editingChipText).reduce(
+                (sum, c) => sum + (c.charCodeAt(0) > 127 ? 2 : 1),
+                0,
+              ) + 2,
+            );
+            return (
+              <span
+                key={chip.id}
+                className={`search-chip is-editing key-${chip.key}${chip.negative ? ' is-negative' : ''}`}
+                onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+              >
+                <input
+                  ref={chipEditInputRef}
+                  type="text"
+                  className="search-chip-edit-input"
+                  aria-label={`${label} 필터 칩 편집`}
+                  aria-expanded={dropdownOpen && suggestions.length > 0}
+                  aria-controls={listboxId}
+                  aria-activedescendant={
+                    dropdownOpen && suggestions[safeIndex]
+                      ? `${listboxId}-${safeIndex}`
+                      : undefined
+                  }
+                  style={{ width: `${widthCh}ch` }}
+                  value={editingChipText}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setEditingChipText(nextVal);
+                    setDropdownOpen(true);
+                    setActiveIndex(0);
+                    onActivate();
+                    onChangeQuery(
+                      buildFullQuery(chips, text, editingChipIndex, nextVal),
+                    );
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      cancelEditingChip(true);
+                      return;
+                    }
+                    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (!dropdownOpen) {
+                        setDropdownOpen(true);
+                        setActiveIndex(0);
+                      } else if (suggestions.length > 0) {
+                        setActiveIndex(
+                          (safeIndex +
+                            (e.key === 'ArrowDown' ? 1 : suggestions.length - 1)) %
+                            suggestions.length,
+                        );
+                      }
+                      return;
+                    }
+                    if (e.key === 'Enter' || e.key === 'Tab') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (dropdownOpen && suggestions.length > 0) {
+                        const chosen = suggestions[safeIndex];
+                        if (chosen) {
+                          applySuggestion(chosen);
+                          return;
+                        }
+                      }
+                      if (commitEditingChip(false)) {
+                        inputRef.current?.focus();
+                      }
+                    }
+                  }}
+                />
+              </span>
+            );
+          }
           return (
             <span
               key={chip.id}
               className={`search-chip key-${chip.key}${chip.negative ? ' is-negative' : ''}${isFocused ? ' is-focused' : ''}`}
+              title="클릭하여 선택 · 더블클릭 또는 Enter/F2로 편집"
               onClick={(e) => {
                 e.stopPropagation();
+                if (editingChipIndex !== null && editingChipIndex !== idx) {
+                  commitEditingChip(true);
+                }
                 setFocusedChipIndex(idx);
                 inputRef.current?.focus();
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                let nextBase = chips;
+                if (editingChipIndex !== null && editingChipIndex !== idx) {
+                  const committed = commitEditingChip(true);
+                  if (committed) nextBase = committed.chips;
+                }
+                const targetIdx = nextBase.findIndex((c) => c.id === chip.id);
+                startEditingChip(targetIdx >= 0 ? targetIdx : idx, nextBase);
               }}
             >
               <span className="search-chip-icon" aria-hidden="true">
@@ -1053,6 +1309,9 @@ export function SearchBar({
           }
           value={text}
           onFocus={() => {
+            if (editingChipIndex !== null) {
+              commitEditingChip(true);
+            }
             onActivate();
             setDropdownOpen(true);
           }}
@@ -1060,8 +1319,14 @@ export function SearchBar({
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
 
-            // 선택된 칩이 있을 때 Backspace / Delete로 칩 제거
+            // 선택된 칩이 있을 때 Enter/F2로 제자리 편집, Backspace/Delete로 칩 제거
             if (focusedChipIndex !== null) {
+              if (e.key === 'Enter' || e.key === 'F2') {
+                e.preventDefault();
+                e.stopPropagation();
+                startEditingChip(focusedChipIndex);
+                return;
+              }
               if (e.key === 'Backspace' || e.key === 'Delete') {
                 e.preventDefault();
                 e.stopPropagation();
@@ -1091,8 +1356,14 @@ export function SearchBar({
             const caretAtStart =
               e.currentTarget.selectionStart === 0 && e.currentTarget.selectionEnd === 0;
 
-            // 커서가 맨 앞일 때 Backspace/Delete 또는 왼쪽 화살표로 마지막 칩 조작/해제
+            // 커서가 맨 앞일 때 F2로 마지막 칩 즉시 편집, Backspace/Delete로 해제, ←로 칩 포커스
             if (caretAtStart && chips.length > 0) {
+              if (e.key === 'F2') {
+                e.preventDefault();
+                e.stopPropagation();
+                startEditingChip(chips.length - 1);
+                return;
+              }
               if (e.key === 'Backspace' || (e.key === 'Delete' && !text)) {
                 e.preventDefault();
                 e.stopPropagation();
@@ -1162,7 +1433,7 @@ export function SearchBar({
           }}
         />
 
-        {(chips.length > 0 || text) && (
+        {(chips.length > 0 || text || editingChipIndex !== null) && (
           <button
             type="button"
             className="search-clear"
@@ -1173,6 +1444,8 @@ export function SearchBar({
               setChips([]);
               setText('');
               setFocusedChipIndex(null);
+              setEditingChipIndex(null);
+              setEditingChipText('');
               onChangeQuery('');
               inputRef.current?.focus();
             }}
@@ -1260,7 +1533,9 @@ export function SearchBar({
             );
           })}
           <div className="search-suggest-footer">
-            <span>↑↓ 이동 · Enter/Tab 자동완성 · Backspace 칩 해제</span>
+            <span>
+              ↑↓ 이동 · Enter/Tab 확정 · 칩 더블클릭 또는 ← 후 Enter/F2 편집 · Backspace 해제
+            </span>
           </div>
         </div>
       )}
